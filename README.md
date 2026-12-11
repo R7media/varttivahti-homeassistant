@@ -6,6 +6,7 @@
 
 Tuo Varttivahdin tiedot Home Assistantiin antureiksi omia automaatioitasi varten: pörssihinta, seuraava halpa jakso, halpa nyt, varaajan nostosuositus ja älylatauksen tila.
 
+- Vaatii Home Assistantin version 2024.12 tai uudemman.
 - Yhteys lähtee Home Assistantista Varttivahtiin (HTTPS). Kotiverkkoon ei avata porttia, eikä maksullista Home Assistant Cloudia (Nabu Casa) tarvita.
 - **Versio 0.1 on vain luku.** Integraatio ei ohjaa mitään laitetta.
 - Puuttuva tai vanhentunut tieto näkyy tilana *ei saatavilla*, ei nollana. Ennusteet ovat omia entiteettejään (`ennuste: true`).
@@ -32,6 +33,7 @@ Päivitykset tulevat HACSin kautta automaattisesti. Tunnuksen voi kumota sovellu
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
 
+- Requires Home Assistant 2024.12 or newer.
 - The connection starts from Home Assistant (HTTPS). No port is opened and Home Assistant Cloud (Nabu Casa) is not needed.
 - **Version 0.1 is read-only.** The integration controls nothing.
 - Missing or stale data shows as *unavailable*, never zero. Forecasts are separate entities (`ennuste: true`).

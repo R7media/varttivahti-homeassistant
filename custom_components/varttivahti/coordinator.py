@@ -135,6 +135,12 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         arvo = data.get(avain) if data else None
         return arvo if isinstance(arvo, bool) else None
 
+    def nosta_syy(self) -> str | None:
+        """Palvelimen antama raakasyy varaajan nostolle (valinnainen kenttä `nosta_varaajaa_syy`)."""
+        data = self._tuore()
+        arvo = data.get("nosta_varaajaa_syy") if data else None
+        return arvo if isinstance(arvo, str) and arvo else None
+
     def alylataus(self) -> dict[str, Any] | None:
         data = self._tuore()
         arvo = data.get("alylataus") if data else None
