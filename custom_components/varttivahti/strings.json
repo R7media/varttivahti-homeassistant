@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Varttivahti",
+        "description": "Enter the bridge token from the Varttivahti app (Me → Home Assistant → Create bridge token). A token belongs to one location and can be revoked in the app at any time.",
+        "data": {
+          "tunnus": "Bridge token",
+          "palvelin": "Server (advanced, only if you do not use the default)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Bridge token expired or was revoked",
+        "description": "Create a new bridge token in the app and enter it here.",
+        "data": {
+          "tunnus": "Bridge token"
+        }
+      }
+    },
+    "error": {
+      "tunnus_virheellinen": "The bridge token is invalid or has been revoked.",
+      "yhteys": "Could not reach Varttivahti. Try again in a moment.",
+      "palvelin_https": "The server address must start with https://"
+    },
+    "abort": {
+      "already_configured": "This location has already been added.",
+      "reauth_successful": "Bridge token updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Shared entities",
+        "description": "Choose the entities you allow to be shared with Varttivahti. Phase 1: the selection is stored, but nothing is sent.",
+        "data": {
+          "entiteetit": "Shared entities"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "porssihinta": {
+        "name": "Electricity spot price"
+      },
+      "ennuste_porssihinta": {
+        "name": "Forecast spot price (forecast)"
+      },
+      "seuraava_halpa_jakso": {
+        "name": "Next cheap period"
+      },
+      "alylataus_tila": {
+        "name": "Smart charging status"
+      }
+    },
+    "binary_sensor": {
+      "halpa_nyt": {
+        "name": "Cheap now"
+      },
+      "nosta_varaajaa": {
+        "name": "Raise water heater (recommendation)"
+      }
+    }
+  }
+}
