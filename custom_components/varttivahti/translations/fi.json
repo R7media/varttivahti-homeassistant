@@ -1,0 +1,65 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Varttivahti",
+        "description": "Syötä siltatunnus Varttivahti-sovelluksesta (Oma → Home Assistant → Luo siltatunnus). Tunnus kuuluu yhdelle paikalle, ja sen voi kumota sovelluksessa milloin tahansa.",
+        "data": {
+          "tunnus": "Siltatunnus",
+          "palvelin": "Palvelin (vain jos et käytä oletusta)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Siltatunnus vanhentui tai kumottiin",
+        "description": "Luo uusi siltatunnus sovelluksessa ja syötä se tähän.",
+        "data": {
+          "tunnus": "Siltatunnus"
+        }
+      }
+    },
+    "error": {
+      "tunnus_virheellinen": "Siltatunnus ei kelpaa tai se on kumottu.",
+      "yhteys": "Yhteys Varttivahtiin epäonnistui. Yritä hetken päästä uudelleen.",
+      "palvelin_https": "Palvelimen osoitteen on alettava https://"
+    },
+    "abort": {
+      "already_configured": "Tämä paikka on jo lisätty.",
+      "reauth_successful": "Siltatunnus päivitetty."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Jaettavat entiteetit",
+        "description": "Valitse entiteetit, jotka saat jakaa Varttivahdille. Vaihe 1: valinta tallennetaan, mutta mitään ei lähetetä.",
+        "data": {
+          "entiteetit": "Jaettavat entiteetit"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "porssihinta": {
+        "name": "Pörssihinta"
+      },
+      "ennuste_porssihinta": {
+        "name": "Ennustettu pörssihinta (ennuste)"
+      },
+      "seuraava_halpa_jakso": {
+        "name": "Seuraava halpa jakso"
+      },
+      "alylataus_tila": {
+        "name": "Älylatauksen tila"
+      }
+    },
+    "binary_sensor": {
+      "halpa_nyt": {
+        "name": "Halpa nyt"
+      },
+      "nosta_varaajaa": {
+        "name": "Nosta varaajaa (suositus)"
+      }
+    }
+  }
+}
