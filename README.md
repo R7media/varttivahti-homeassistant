@@ -64,6 +64,11 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - Jokaiselle entiteetille lähetetään mahdollisuuksien mukaan **laitetunniste** (`laite_tunniste`: laitteen MAC-osoite tai Home Assistantin laitetunniste). Sen avulla Varttivahti tunnistaa saman laitteen eri entiteetit ja piilottaa päällekkäiset rivit, esim. Shellyn releen ja sen mittausanturit.
 - Kun liität anturin sovelluksessa huoneeseen (rooli *anturi*), sen lukema lähetetään Varttivahtiin: muuttunut arvo noin minuutin välein, muuten vähintään 10 minuutin välein. Arvo lähetetään sellaisenaan (myös *ei saatavilla*); °F-antureita ei muunneta eikä lähetetä. Liittämättömiä antureita ei lähetetä (Varttivahti kertoo ne, ja integraatio pitää niistä tunnin tauon).
 
+### Teho- ja energia-anturit (0.6)
+
+- Integraatio ilmoittaa myös teho- (`power`, W/kW) ja energia-anturit (`energy`, Wh/kWh/MWh). Jokaisella anturilla on mukana laiteluokka ja yksikkö, jotta Varttivahti tarjoaa oikean anturin oikeaan käyttöön: lämpö- ja kosteusanturit huoneisiin, teho- ja energia-anturit laitteen kulutukseksi. Lista järjestetään luokittain: huoneanturit ensin, sitten läsnäolo, teho ja energia.
+- Kun valitset sovelluksessa Home Assistant -laitteelle teho- tai energia-anturin, integraatio lähettää sen lukemat Varttivahtiin. Laitteen kulutus näkyy silloin Energia- ja Kulutus-näkymissä Shelly-laitteiden rinnalla. Energia lähetetään kertymälukemana, ja Varttivahti jakaa sen tunneille. Puuttuva lukema on tyhjä, ei nolla.
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
@@ -115,6 +120,11 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 - Besides controllable devices, the integration reports temperature and humidity sensors (`sensor`, device class `temperature`/`humidity`) and occupancy/motion/presence sensors (`binary_sensor`) to Varttivahti. Other sensors are not reported. Controllable devices first, at most 300 in total.
 - Where available, each entity carries a **device identifier** (`laite_tunniste`: the device's MAC address or Home Assistant device identifier). It lets Varttivahti recognise entities of the same device and hide duplicate rows, e.g. a Shelly relay and its measurement sensors.
 - Once you link a sensor to a room in the app (role *anturi*), its reading is sent to Varttivahti: changed values about once a minute, otherwise at least every 10 minutes. Values are sent as-is (including *unavailable*); °F sensors are neither converted nor sent. Unlinked sensors are not sent (Varttivahti reports them and the integration pauses them for an hour).
+
+### Power and energy sensors (0.6)
+
+- The integration also reports power (`power`, W/kW) and energy sensors (`energy`, Wh/kWh/MWh). Each sensor carries its device class and unit so Varttivahti offers the right sensor for the right use: temperature and humidity for rooms, power and energy for a device's consumption. The list is ordered by class: room sensors first, then presence, power and energy.
+- When you pick a power or energy sensor for a Home Assistant device in the app, the integration sends its readings to Varttivahti, and the device's consumption appears in the Energy and Consumption views alongside Shelly devices. Energy is sent as a cumulative reading and Varttivahti splits it into hours. A missing reading is empty, not zero.
 
 ## Licence
 

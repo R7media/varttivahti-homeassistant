@@ -8,6 +8,9 @@
 3) Liitettyjen anturien tila lähetetään `/ha/lukemat`-reitille: muuttuneet noin minuutin
    välein, jokainen vähintään 10 minuutin välein, erissä (enintään 200). Arvo lähetetään
    sellaisenaan (myös `unavailable`/`unknown`); °F-anturia ei muunneta eikä lähetetä.
+4) 0.6.0 (Hub v5.56/v5.61): myös teho- (power, W/kW) ja energia-anturit (energy, Wh/kWh/MWh)
+   ilmoitetaan, ja jokaisella anturirivillä on `luokka` (device_class) ja `yksikko`. Lukemat
+   lähetetään aikataulun `energia_anturit`-listan antureista (HA-laitteiden energia Varttivahtiin).
 
 Integraatio vain välittää lukemat: tulkinta ja laskenta ovat Hubissa.
 """
@@ -42,7 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Raportoitavat anturit lajeittain: vain nämä device_classit.
 ANTURILUOKAT: dict[str, tuple[str, ...]] = {
-    "sensor": ("temperature", "humidity"),
+    "sensor": ("temperature", "humidity", "power", "energy"),
     "binary_sensor": ("occupancy", "motion", "presence"),
 }
 ANTURIT = tuple(ANTURILUOKAT)
@@ -53,7 +56,9 @@ _SALLIMATON = re.compile(r"[^A-Za-z0-9:._-]")
 TUNNISTE_MAX = 64
 
 # Hyväksytyt yksiköt. °F-anturia ei muunneta: se jätetään lähettämättä.
-YKSIKOT = ("°C", "%")
+YKSIKOT = ("°C", "%", "W", "kW", "Wh", "kWh", "MWh")
+# Antureiden järjestys listassa (300 rajan sisällä): huoneanturit ennen teho- ja energia-antureita.
+LUOKKA_JARJESTYS = {"temperature": 0, "humidity": 0, "occupancy": 1, "motion": 1, "presence": 1, "power": 2, "energy": 3}
 FAHRENHEIT = "°F"
 
 # Hubin ohitussyyt, joiden jälkeen lukema pudotetaan (ei uudelleenlähetystä).
@@ -119,19 +124,26 @@ def liitetyt_anturit(data: Any) -> list[str] | None:
     None = tuntematon (aikataulussa ei ole yhtään sensor-/binary_sensor-riviä), jolloin
     lukemat lähetetään kaikista ilmoitetuista antureista ja Hubin `ei_liitetty` opettaa.
     """
-    if not isinstance(data, dict) or not isinstance(data.get("entiteetit"), list):
+    if not isinstance(data, dict):
         return None
-    # Hub v5.37: ilman Optimia entiteetit on tyhjä, eikä anturiliitoksia ole → ei lähetetä mitään.
+    # Hub v5.61: liitetyt teho- ja energia-anturit (toimii myös ilman Optimia).
+    energia_lista = data.get("energia_anturit")
+    energia = sorted({
+        x for x in energia_lista if isinstance(x, str) and x.startswith("sensor.")
+    }) if isinstance(energia_lista, list) else []
+    if not isinstance(data.get("entiteetit"), list):
+        return energia if isinstance(energia_lista, list) else None
+    # Hub v5.37: ilman Optimia entiteetit on tyhjä, eikä anturiliitoksia ole → vain energia-anturit.
     if data.get("optimi") is False:
-        return []
+        return energia
     anturirivit = [
         r for r in data["entiteetit"]
         if isinstance(r, dict) and isinstance(r.get("entiteetti"), str)
         and r["entiteetti"].split(".", 1)[0] in ANTURIT and "." in r["entiteetti"]
     ]
     if not anturirivit:
-        return None
-    return sorted({r["entiteetti"] for r in anturirivit if r.get("rooli") == ROOLI_ANTURI})
+        return energia if isinstance(energia_lista, list) else None
+    return sorted({r["entiteetti"] for r in anturirivit if r.get("rooli") == ROOLI_ANTURI} | set(energia))
 
 
 def lukema(tila: State | None) -> dict[str, Any] | None:
