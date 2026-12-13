@@ -39,3 +39,16 @@ ENTITEETIT_MAX = 300
 KUITTAUS_ERA = 500
 KUITTAUS_JONO_MAX = 5000
 KUITTAUS_IKA_MAX = timedelta(days=7)
+
+# Anturit (rajapinta v5.36/v5.37): entiteettilistaan myös lämpö-, kosteus- ja
+# läsnäoloanturit (laite_tunniste), lukemat liitetyistä antureista.
+POLKU_LUKEMAT = "/sahko/v1/ha/lukemat"
+LUKEMAT_VALI = timedelta(seconds=60)        # muuttuneet noin minuutin välein
+LUKEMAT_KAIKKI_VALI = timedelta(minutes=10)  # jokainen liitetty vähintään 10 min välein
+LUKEMAT_ERA = 200
+LUKEMAT_EI_LIITETTY_TAUKO = timedelta(hours=1)
+# Hubin yhteinen raja 20 kutsua / min / tunnus. Lukemat lähetetään vain, jos
+# viimeisen minuutin kutsuja on alle KUTSURAJA_MIN - LUKEMAT_VARA (tila, aikataulu,
+# kuittaukset ja varaajan lukema menevät edelle).
+KUTSURAJA_MIN = 20
+LUKEMAT_VARA = 6

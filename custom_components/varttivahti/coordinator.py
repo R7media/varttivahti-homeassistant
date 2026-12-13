@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections import deque
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,6 +20,7 @@ from .const import (
     CONF_TUNNUS,
     CONF_VARAAJA,
     DOMAIN,
+    KUTSURAJA_MIN,
     KYSELY_AIKARAJA_S,
     OTSAKE_TUNNUS,
     PAIVITYSVALI,
@@ -49,6 +52,28 @@ class TunnusVirhe(VarttivahtiVirhe):
         return self.status == 401
 
 
+# Hubin raja on 20 kutsua minuutissa siltatunnusta kohden kaikille reiteille yhteensä.
+# Kirjanpito tunnuksen mukaan (tunnusta ei kirjata lokiin); matalan prioriteetin
+# lähetykset (anturilukemat) väistävät, kun raja lähestyy.
+_KUTSUT: dict[str, deque[float]] = {}
+
+
+def _kirjaa_kutsu(tunnus: str) -> None:
+    jono = _KUTSUT.setdefault(tunnus, deque(maxlen=KUTSURAJA_MIN * 2))
+    jono.append(time.monotonic())
+
+
+def kutsuja_minuutissa(tunnus: str) -> int:
+    """Hubiin tehdyt kutsut tällä tunnuksella viimeisen 60 sekunnin aikana."""
+    jono = _KUTSUT.get(tunnus)
+    if not jono:
+        return 0
+    raja = time.monotonic() - 60.0
+    while jono and jono[0] < raja:
+        jono.popleft()
+    return len(jono)
+
+
 async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str, Any]:
     """Hae tila. Tunnusta ei kirjata lokiin."""
     return await hae(hass, palvelin, tunnus, POLKU_TILA)
@@ -56,6 +81,7 @@ async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str,
 
 async def hae(hass: HomeAssistant, palvelin: str, tunnus: str, polku: str) -> dict[str, Any]:
     """GET siltatunnuksella (tila, aikataulu). Tunnusta ei kirjata lokiin."""
+    _kirjaa_kutsu(tunnus)
     istunto = async_get_clientsession(hass)
     url = palvelin.rstrip("/") + polku
     try:
@@ -79,7 +105,8 @@ async def hae(hass: HomeAssistant, palvelin: str, tunnus: str, polku: str) -> di
 async def laheta(
     hass: HomeAssistant, palvelin: str, tunnus: str, polku: str, runko: dict[str, Any]
 ) -> dict[str, Any]:
-    """POST siltatunnuksella (kuittaus, lukema). Tunnusta ei kirjata lokiin."""
+    """POST siltatunnuksella (kuittaus, lukema, entiteetit, lukemat). Tunnusta ei kirjata lokiin."""
+    _kirjaa_kutsu(tunnus)
     istunto = async_get_clientsession(hass)
     url = palvelin.rstrip("/") + polku
     try:

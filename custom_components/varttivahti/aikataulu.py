@@ -10,7 +10,9 @@ Aivot Hubissa, kädet kotona. Integraatio
 4) kuittaa jokaisen vaiheen LUETULLA tilalla (pyydettyä arvoa ei kopioida) ja pitää
    kuittaukset jonossa, kun Hub ei vastaa (lepotilaa ei kuitata: sillä ei ole vaihetunnusta),
 5) siirtyy varatilaan, kun aikataulu loppuu eikä uutta saada,
-6) lopettaa ohjauksen heti ja siirtyy varatilaan, kun Hub vastaa 401 (tunnus kumottu).
+6) lopettaa ohjauksen heti ja siirtyy varatilaan, kun Hub vastaa 401 (tunnus kumottu),
+7) (v0.4, Hub v5.36/v5.37) ilmoittaa listassa myös lämpö-, kosteus- ja läsnäoloanturit ja
+   laitteen `laite_tunniste`n, ja lähettää liitettyjen anturien lukemat (anturit.py).
 
 Turvat:
 - `komennot: false` → ei suoriteta mitään, vain kirjataan. `kuiva_ajo` → ei suoriteta,
@@ -67,6 +69,7 @@ from .const import (
     POLKU_ENTITEETIT,
     POLKU_KUITTAUS,
 )
+from .anturit import ANTURIT, AnturiLukemat, laite_tunniste, liitetyt_anturit, on_anturi
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
 from .varaaja import celsiuksiksi, jarjestelman_yksikkoon
 
@@ -332,6 +335,18 @@ class PaikallinenOhjaus:
         self._lahetetyt_entiteetit: list[dict[str, Any]] | None = None
         self._liikaa_kirjattu = False
         self._pysaytetty = False
+        # Anturit (v0.4): liitetyt aikataulusta (None = tuntematon), ilmoitetut entiteettilistasta.
+        self.liitetyt_anturit: list[str] | None = None
+        self.ilmoitetut_anturit: list[str] = []
+        self.anturit = AnturiLukemat(self)
+
+    @property
+    def palvelin(self) -> str:
+        return self._palvelin
+
+    @property
+    def tunnus(self) -> str:
+        return self._tunnus
 
     # --- Elinkaari ---
 
@@ -348,6 +363,7 @@ class PaikallinenOhjaus:
         for peru in self._peruttavat:
             peru()
         self._peruttavat.clear()
+        self.anturit.pysayta()
         for nimi in ("_ajastin", "_seuranta", "_entiteetti_ajastin"):
             peru = getattr(self, nimi)
             if peru:
@@ -371,6 +387,8 @@ class PaikallinenOhjaus:
             ]
         )
         self._tausta(self._aloitus(), "aloitus")
+        if not self.tunnus_kumottu:
+            self.anturit.kaynnista()
 
     async def _aloitus(self) -> None:
         # Ensin tallennettu aikataulu (toimii ilman Hubia), sitten haku ja entiteettilista.
@@ -417,6 +435,8 @@ class PaikallinenOhjaus:
             "viimeisin_haku": self.viimeisin_haku.isoformat() if self.viimeisin_haku else None,
             "kuittauksia_jonossa": len(self._jono),
             "aikataulu_versio": self.aikataulu_versio,
+            # liitettyjen anturien määrä; None = ei tiedossa (lähetetään kaikista ilmoitetuista)
+            "liitetyt_anturit": len(self.liitetyt_anturit) if self.liitetyt_anturit is not None else None,
             "tunnus_kumottu": self.tunnus_kumottu,
         }
 
@@ -426,6 +446,7 @@ class PaikallinenOhjaus:
         return {
             "aikataulu": self.aikataulu,
             "aikataulu_versio": self.aikataulu_versio,
+            "liitetyt_anturit": self.liitetyt_anturit,
             "viimeisin_haku": self.viimeisin_haku.isoformat() if self.viimeisin_haku else None,
             "varatila_kaytossa": self.varatila_kaytossa,
             "varatila_tehty": sorted(self._varatila_tehty),
@@ -444,6 +465,10 @@ class PaikallinenOhjaus:
         self.aikataulu = at if isinstance(at, dict) and _aika(at.get("voimassa_asti")) else None
         self.aikataulu_versio = _versio(data.get("aikataulu_versio")) if self.aikataulu else None
         self.viimeisin_haku = _aika(data.get("viimeisin_haku"))
+        anturit = data.get("liitetyt_anturit")
+        self.liitetyt_anturit = (
+            [x for x in anturit if isinstance(x, str)] if isinstance(anturit, list) and self.aikataulu else None
+        )
         self.varatila_kaytossa = data.get("varatila_kaytossa") is True
         tehty = data.get("varatila_tehty")
         self._varatila_tehty = {x for x in tehty if isinstance(x, str)} if isinstance(tehty, list) else set()
@@ -503,6 +528,8 @@ class PaikallinenOhjaus:
         else:
             uusi = tarkista_aikataulu(data)
             virhe = None if uusi else "aikataulu ei kelpaa"
+            if uusi is not None:
+                self.liitetyt_anturit = liitetyt_anturit(data)
             # Jos vastaus kertoo oman versionsa, se on tarkin; muuten tila-kyselyn versio.
             versio = _versio(data.get("aikataulu_versio")) or versio
         async with self._lukko:
@@ -833,6 +860,9 @@ class PaikallinenOhjaus:
             if self._jono:
                 _LOGGER.warning("Kuittausjonosta poistettiin %d kuittausta (tunnus kumottu)", len(self._jono))
             self._jono.clear()
+            self.liitetyt_anturit = None
+            self.anturit.pysayta()
+            self.anturit.tyhjenna()
             self._tallenna()
             self._ilmoita()
 
@@ -951,28 +981,39 @@ class PaikallinenOhjaus:
         self._tausta(self.ilmoita_entiteetit(), "entiteetit")
 
     def keraa_entiteetit(self) -> list[dict[str, Any]]:
+        """Ohjattavat (climate, light, switch) ensin, sitten anturit (vain lämpö, kosteus,
+        läsnäolo/liike); yhteensä enintään 300. Rivi: entiteetti, nimi?, alue?, laite_tunniste?"""
         entiteetit = er.async_get(self.hass)
         laitteet = dr.async_get(self.hass)
         alueet = ar.async_get(self.hass)
-        rivit: list[dict[str, Any]] = []
-        for tila in sorted(self.hass.states.async_all(OHJATTAVAT), key=lambda s: s.entity_id):
+        ohjattavat: list[dict[str, Any]] = []
+        anturit: list[dict[str, Any]] = []
+        for tila in sorted(self.hass.states.async_all(OHJATTAVAT + ANTURIT), key=lambda s: s.entity_id):
+            merkinta = entiteetit.async_get(tila.entity_id)
+            anturi = tila.domain in ANTURIT
+            if anturi and not on_anturi(tila, merkinta):
+                continue
             rivi: dict[str, Any] = {"entiteetti": tila.entity_id}
             if isinstance(tila.name, str) and tila.name:
                 rivi["nimi"] = tila.name
-            merkinta = entiteetit.async_get(tila.entity_id)
+            laite = laitteet.async_get(merkinta.device_id) if merkinta and merkinta.device_id else None
             alue_id = merkinta.area_id if merkinta else None
-            if not alue_id and merkinta and merkinta.device_id:
-                laite = laitteet.async_get(merkinta.device_id)
-                alue_id = laite.area_id if laite else None
+            if not alue_id and laite is not None:
+                alue_id = laite.area_id
             alue = alueet.async_get_area(alue_id) if alue_id else None
             if alue is not None:
                 rivi["alue"] = alue.name
-            rivit.append(rivi)
+            tunniste = laite_tunniste(laite, merkinta.platform if merkinta else None)
+            if tunniste:
+                rivi["laite_tunniste"] = tunniste
+            (anturit if anturi else ohjattavat).append(rivi)
+        rivit = ohjattavat + anturit
         if len(rivit) > ENTITEETIT_MAX:
             if not self._liikaa_kirjattu:
                 _LOGGER.warning(
-                    "Ohjattavia entiteettejä %d; Varttivahtiin ilmoitetaan %d ensimmäistä",
-                    len(rivit), ENTITEETIT_MAX,
+                    "Entiteettejä %d (ohjattavia %d, antureita %d); Varttivahtiin ilmoitetaan %d, "
+                    "ohjattavat ensin",
+                    len(rivit), len(ohjattavat), len(anturit), ENTITEETIT_MAX,
                 )
                 self._liikaa_kirjattu = True
             rivit = rivit[:ENTITEETIT_MAX]
@@ -999,6 +1040,9 @@ class PaikallinenOhjaus:
             _LOGGER.debug("Entiteettilistan lähetys epäonnistui: %s", err)
             return
         self._lahetetyt_entiteetit = rivit
+        self.ilmoitetut_anturit = [
+            r["entiteetti"] for r in rivit if r["entiteetti"].split(".", 1)[0] in ANTURIT
+        ]
         _LOGGER.info(
             "Entiteettilista lähetetty: %d, Varttivahti hyväksyi %s", len(rivit), vastaus.get("entiteetteja")
         )
@@ -1011,7 +1055,7 @@ def mukana_ohjattavat(at: dict[str, Any]) -> list[str]:
 @callback
 def _lisatty_tai_poistettu(data: dict[str, Any]) -> bool:
     eid = data.get("entity_id")
-    if not isinstance(eid, str) or eid.split(".", 1)[0] not in OHJATTAVAT:
+    if not isinstance(eid, str) or eid.split(".", 1)[0] not in OHJATTAVAT + ANTURIT:
         return False
     return data.get("old_state") is None or data.get("new_state") is None
 

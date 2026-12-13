@@ -5,6 +5,8 @@ ei avata porttia. Integraatio näyttää palvelimen tiedot: hintalogiikka on
 palvelimella. Ohjaus: asetuksissa valitun varaajan (water_heater) Koti/Poissa-
 komennot (v0.2, varaaja.py) ja Hubin laatiman aikataulun paikallinen suoritus
 (v0.3, aikataulu.py), joka jatkuu tallennetulla aikataululla Hubin katkon ajan.
+Anturit (v0.4, anturit.py): laite_tunniste, lämpö-/kosteus-/läsnäoloanturit
+entiteettilistassa ja liitettyjen anturien lukemat.
 """
 from __future__ import annotations
 
