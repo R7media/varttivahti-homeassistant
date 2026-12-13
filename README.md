@@ -48,13 +48,15 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 
 - **Vaatii Optimi-paketin.** Plus ja maksuton näkevät Home Assistantissa vain hinnat ja suositukset.
 - **Roolit ja huoneet valitaan Varttivahti-sovelluksessa:** Oma → Home Assistant → *Ohjattavat laitteet*. Integraatio ilmoittaa Varttivahdille käytettävissä olevat `climate`-, `light`- ja `switch`-entiteetit nimineen ja alueineen (enintään 300), kun ne muuttuvat. Mitään ei ohjata ennen kuin liität laitteen sovelluksessa.
-- **Toimii Varttivahdin katkon aikana:** aikataulu haetaan 15 minuutin välein ja tallennetaan Home Assistantiin, joten ohjaus jatkuu myös uudelleenkäynnistyksen jälkeen ja silloin, kun Varttivahti ei vastaa, aikataulun loppuun (`voimassa_asti`, julkaistut hinnat, noin 12–35 h) asti.
+- **Toimii Varttivahdin katkon aikana:** aikataulu haetaan heti, kun Varttivahti ilmoittaa uudesta versiosta (tarkistus minuutin välein), muuten 15 minuutin välein, ja tallennetaan Home Assistantiin, joten ohjaus jatkuu myös uudelleenkäynnistyksen jälkeen ja silloin, kun Varttivahti ei vastaa, aikataulun loppuun (`voimassa_asti`, julkaistut hinnat, noin 12–35 h) asti.
+- **Lepotila vaiheiden välissä:** kun vaihe päättyy eikä seuraava ala samalla hetkellä, laite palaa lepotilaan: valaistus pois, lattialämmitys käyttäjän normaaliin lämpöön. Releitä ja suojattuja laitteita ei kosketa. Lepotilaa ei kuitata, se kirjataan lokiin.
 - **Sen jälkeen varatila:** jos uutta aikataulua ei saada, termostaatit asetetaan kerran käyttäjän normaaliin lämpöön ja valot ja releet jäävät Home Assistantin omiin ajastuksiin. Hintasäästöä ei arvata. Siirtyminen varatilaan ja siitä pois kirjataan lokiin.
+- **Kumottu tunnus lopettaa ohjauksen heti:** kun Varttivahti vastaa, että tunnus on kumottu (401), integraatio siirtyy varatilaan, poistaa tallennetun aikataulun ja pyytää tunnistautumaan uudelleen. Katkos tai palvelinvirhe ei lopeta ohjausta.
 - **Suojattuja laitteita ei koskaan ohjata.** Termostaatin tavoite rajataan aina paikallisesti sovelluksessa asetettuihin rajoihin (ja laitteen omiin rajoihin).
-- **Käsinmuutos voittaa:** jos muutat laitetta itse (sovellus, kytkin, automaatio), Varttivahti ei palauta sitä ennen aikataulun seuraavaa vaihetta. Muutos kirjataan lokiin.
+- **Käsinmuutos voittaa:** jos muutat laitetta itse (sovellus, kytkin, automaatio), Varttivahti ei palauta sitä ennen aikataulun seuraavaa vaihetta tai lepotilan alkua. Muutos kirjataan lokiin.
 - **Kuiva-ajo ja hätäkatkaisin** tulevat aikataulun mukana: kuiva-ajossa integraatio vain kirjaa, mitä tekisi, ja kun komennot on kytketty pois, mitään ei suoriteta.
 - **Kuittaus:** jokaisen vaiheen jälkeen integraatio lukee laitteen todellisen tilan (odottaa enintään 15 s) ja kuittaa sen Varttivahtiin. Pyydettyä arvoa ei kopioida; tuntematon tila lähetetään tyhjänä. Katkon aikana kuittaukset odottavat jonossa ja lähtevät, kun yhteys palaa.
-- Diagnostiikka-anturi **Aikataulu** (laitteella Varttivahti tai paikkasi nimi): aikataulu voimassa asti, attribuutit `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`.
+- Diagnostiikka-anturi **Aikataulu** (laitteella Varttivahti tai paikkasi nimi): aikataulu voimassa asti, attribuutit `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
 
 ## English
 
@@ -92,13 +94,15 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 
 - **Requires the Optimi plan.** Plus and free plans only see prices and recommendations in Home Assistant.
 - **Roles and rooms are assigned in the Varttivahti app:** Oma → Home Assistant → *Ohjattavat laitteet* (controlled devices). The integration reports the available `climate`, `light` and `switch` entities with names and areas (max 300) whenever they change. Nothing is controlled until you assign a device in the app.
-- **Works during Varttivahti outages:** the schedule is fetched every 15 minutes and stored in Home Assistant, so control continues after a restart and while Varttivahti is unreachable, until the end of the schedule (`voimassa_asti`, published prices, roughly 12–35 h).
+- **Works during Varttivahti outages:** the schedule is fetched as soon as Varttivahti reports a new version (checked every minute), otherwise every 15 minutes, and stored in Home Assistant, so control continues after a restart and while Varttivahti is unreachable, until the end of the schedule (`voimassa_asti`, published prices, roughly 12–35 h).
+- **Rest state (lepotila) between steps:** when a step ends and the next one does not start at the same moment, the device returns to its rest state: lights off, floor heating to the user's normal temperature. Relays and protected devices are not touched. Rest states are logged, not acknowledged.
 - **Then fallback mode (varatila):** if no new schedule arrives, thermostats are set once to the user's normal temperature and lights and relays are left to Home Assistant's own schedules. No price savings are guessed. Entering and leaving fallback mode is logged.
+- **A revoked token stops control immediately:** when Varttivahti answers that the token is revoked (401), the integration switches to fallback mode, deletes the stored schedule and asks you to re-authenticate. Outages and server errors do not stop control.
 - **Protected devices are never controlled.** Thermostat targets are always clamped locally to the limits set in the app (and the device's own limits).
-- **A manual change wins:** if you change a device yourself (app, switch, automation), Varttivahti does not override it until the next step of the schedule. The change is logged.
+- **A manual change wins:** if you change a device yourself (app, switch, automation), Varttivahti does not override it until the next step of the schedule or the start of the rest state. The change is logged.
 - **Dry run and kill switch** come with the schedule: in dry run the integration only logs what it would do, and when commands are disabled nothing is executed.
 - **Acknowledgement:** after each step the integration re-reads the device's actual state (waiting up to 15 s) and acknowledges it to Varttivahti. Requested values are never copied; an unknown state is sent empty. During an outage acknowledgements are queued and sent when the connection returns.
-- Diagnostic sensor **Schedule** (on the Varttivahti device or your location name): schedule valid until; attributes `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`.
+- Diagnostic sensor **Schedule** (on the Varttivahti device or your location name): schedule valid until; attributes `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
 
 ## Licence
 

@@ -2,19 +2,23 @@
 
 Aivot Hubissa, kädet kotona. Integraatio
 1) ilmoittaa Hubille ohjattavat HA-entiteetit (climate, light, switch), kun ne muuttuvat,
-2) hakee aikataulun 15 minuutin välein ja tallentaa sen (Store), jotta ohjaus jatkuu
-   HA:n uudelleenkäynnistyksen ja Hubin katkon yli `voimassa_asti`-hetkeen asti,
-3) suorittaa vaiheet paikallisesti HA:n palveluilla omalla ajastimella,
+2) hakee aikataulun heti, kun tila-kyselyn `aikataulu_versio` muuttuu, muuten 15 minuutin
+   välein ja `voimassa_asti`-hetkellä, ja tallentaa sen (Store), jotta ohjaus jatkuu
+   HA:n uudelleenkäynnistyksen ja Hubin katkon (5xx, verkko) yli `voimassa_asti`-hetkeen asti,
+3) suorittaa vaiheet paikallisesti HA:n palveluilla omalla ajastimella; vaiheiden väleissä
+   entiteetti palaa `lepotila`an (ellei seuraava vaihe ala samalla hetkellä),
 4) kuittaa jokaisen vaiheen LUETULLA tilalla (pyydettyä arvoa ei kopioida) ja pitää
-   kuittaukset jonossa, kun Hub ei vastaa,
-5) siirtyy varatilaan, kun aikataulu loppuu eikä uutta saada.
+   kuittaukset jonossa, kun Hub ei vastaa (lepotilaa ei kuitata: sillä ei ole vaihetunnusta),
+5) siirtyy varatilaan, kun aikataulu loppuu eikä uutta saada,
+6) lopettaa ohjauksen heti ja siirtyy varatilaan, kun Hub vastaa 401 (tunnus kumottu).
 
 Turvat:
 - `komennot: false` → ei suoriteta mitään, vain kirjataan. `kuiva_ajo` → ei suoriteta,
   kuitataan `kuiva: true`. Puuttuva tai muu kuin totuusarvo tulkitaan turvalliseen suuntaan.
 - `suojattu` → entiteettiä ei koskaan ohjata.
 - Termostaatin tavoite rajataan paikallisesti `rajat.min_c..max_c` (ja laitteen omiin rajoihin).
-- Käyttäjän käsinmuutos voittaa seuraavaan vaiheeseen asti (tunnistus kontekstista).
+- Käyttäjän käsinmuutos voittaa seuraavaan vaiheeseen tai lepotilan rajaan asti
+  (tunnistus kontekstista).
 - Hintalogiikkaa ei ole täällä: vain Hubin laatiman aikataulun suoritus.
 """
 from __future__ import annotations
@@ -94,6 +98,9 @@ OMAT_KONTEKSTIT_MAX = 1000
 TAVOITE_RAJAT = (0.0, 100.0)
 
 TALLENNE_VERSIO = 1
+# Lepotilan tunniste tilassa: ei Hubin vaihetunnus, siksi ei kuitata.
+LEPO_ETULIITE = "lepo@"
+VERSIO_PITUUS = 16
 
 
 class OhjausVirhe(Exception):
@@ -152,11 +159,39 @@ def _vaihe(raaka: Any, verkkotunnus: str) -> dict[str, Any] | None:
     }
 
 
+def _lepotila(raaka: Any, verkkotunnus: str) -> dict[str, Any] | None:
+    """Vaiheiden välin tila: {toimi, arvo} tai None (= ei kosketa). Hub v5.34:
+    valaistus/puhallin {toimi: "pois"}, lattialämmitys {toimi: "aseta_c", arvo: normaali_c},
+    suojattu ja rele null. Kelpaamaton tulkitaan turvalliseen suuntaan: ei kosketa."""
+    if not isinstance(raaka, dict):
+        return None
+    toimi = raaka.get("toimi")
+    if toimi not in TOIMET:
+        return None
+    arvo = _luku(raaka.get("arvo"))
+    if toimi == "aseta_c" and (verkkotunnus != "climate" or arvo is None):
+        return None
+    return {"toimi": toimi, "arvo": arvo if toimi == "aseta_c" else None}
+
+
+def _versio(arvo: Any) -> str | None:
+    """Hubin `aikataulu_versio`: 16 heksamerkkiä, muuten None."""
+    if not isinstance(arvo, str) or len(arvo) != VERSIO_PITUUS:
+        return None
+    try:
+        int(arvo, 16)
+    except ValueError:
+        return None
+    return arvo.lower()
+
+
 def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     """Palvelimen aikataulu → normalisoitu muoto, tai None jos se ei kelpaa.
 
-    Turvallinen tulkinta: suoritus vain, kun `komennot` on true ja `kuiva_ajo` false.
-    Entiteetti on suojattu, ellei `suojattu` ole nimenomaan false.
+    Turvallinen tulkinta (Hub v5.34 vahvisti): puuttuva `suojattu` = suojattu, puuttuva
+    `komennot` = ei komentoja, puuttuva `kuiva_ajo` = kuiva-ajo. Suoritus vain, kun
+    `komennot` on true ja `kuiva_ajo` false; entiteetti on suojattu, ellei `suojattu`
+    ole nimenomaan false.
     """
     if not isinstance(data, dict) or data.get("versio") != AIKATAULU_VERSIO:
         return None
@@ -185,6 +220,7 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
                 "suojattu": raaka.get("suojattu") is not False,
                 "varatila": {"tyyppi": tyyppi, "arvo": _luku(vt.get("arvo"))},
                 "rajat": _rajat(raaka.get("rajat")),
+                "lepotila": _lepotila(raaka.get("lepotila"), verkkotunnus),
                 "vaiheet": vaiheet,
             }
         )
@@ -193,6 +229,7 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
         "versio": AIKATAULU_VERSIO,
         "laadittu": laadittu.isoformat() if laadittu else None,
         "voimassa_asti": asti.isoformat(),
+        # Puuttuva tai muu kuin totuusarvo → turvallinen suunta (Hub v5.34 vahvisti).
         "komennot": data.get("komennot") is True,
         "kuiva_ajo": data.get("kuiva_ajo") is not False,
         "optimi": optimi,
@@ -205,6 +242,27 @@ def aktiivinen_vaihe(entiteetti: dict[str, Any], nyt: datetime) -> dict[str, Any
         if _aika(vaihe["alku"]) <= nyt < _aika(vaihe["loppu"]):
             return vaihe
     return None
+
+
+def lepovaihe(entiteetti: dict[str, Any], nyt: datetime) -> dict[str, Any] | None:
+    """Vaiheiden välissä (edellinen vaihe on päättynyt, mikään ei ole käynnissä):
+    lepotila näennäisvaiheena. Tunniste sidotaan edellisen vaiheen loppuun, joten
+    sama väli sovelletaan vain kerran ja käsinmuutos voittaa seuraavaan rajaan asti.
+    Kutsutaan vain, kun aktiivista vaihetta ei ole. Ennen ensimmäistä vaihetta ei kosketa."""
+    lepo = entiteetti.get("lepotila")
+    if not lepo:
+        return None
+    paattyneet = [v["loppu"] for v in entiteetti["vaiheet"] if _aika(v["loppu"]) <= nyt]
+    if not paattyneet:
+        return None
+    raja = max(paattyneet, key=_aika)
+    return {
+        "id": f"{LEPO_ETULIITE}{raja}",
+        "toimi": lepo["toimi"],
+        "arvo": lepo["arvo"],
+        "syy": "lepotila",
+        "lepo": True,
+    }
 
 
 # --- Tilan luku ---
@@ -254,6 +312,11 @@ class PaikallinenOhjaus:
         self.aikataulu: dict[str, Any] | None = None
         self.viimeisin_haku: datetime | None = None
         self.varatila_kaytossa = False
+        self.tunnus_kumottu = False
+        self.aikataulu_versio: str | None = None  # viimeksi haetun aikataulun versio
+        self._tila_versio: str | None = None  # tila-kyselyn viimeisin versio
+        self._versiohaku = False
+        self._kaynnissa = False
         self._varatila_tehty: set[str] = set()
         # entiteetti → {vaihe, ohitettu, odotettu?, aika}
         self._tila: dict[str, dict[str, Any]] = {}
@@ -293,6 +356,7 @@ class PaikallinenOhjaus:
         await self._store.async_save(self._tallenne())
 
     async def _ha_kaynnissa(self, _hass: HomeAssistant) -> None:
+        self._kaynnissa = True
         bus = self.hass.bus
         self._peruttavat.extend(
             [
@@ -352,6 +416,8 @@ class PaikallinenOhjaus:
             "varatila_kaytossa": self.varatila_kaytossa,
             "viimeisin_haku": self.viimeisin_haku.isoformat() if self.viimeisin_haku else None,
             "kuittauksia_jonossa": len(self._jono),
+            "aikataulu_versio": self.aikataulu_versio,
+            "tunnus_kumottu": self.tunnus_kumottu,
         }
 
     # --- Tallennus ---
@@ -359,6 +425,7 @@ class PaikallinenOhjaus:
     def _tallenne(self) -> dict[str, Any]:
         return {
             "aikataulu": self.aikataulu,
+            "aikataulu_versio": self.aikataulu_versio,
             "viimeisin_haku": self.viimeisin_haku.isoformat() if self.viimeisin_haku else None,
             "varatila_kaytossa": self.varatila_kaytossa,
             "varatila_tehty": sorted(self._varatila_tehty),
@@ -375,6 +442,7 @@ class PaikallinenOhjaus:
             return
         at = data.get("aikataulu")
         self.aikataulu = at if isinstance(at, dict) and _aika(at.get("voimassa_asti")) else None
+        self.aikataulu_versio = _versio(data.get("aikataulu_versio")) if self.aikataulu else None
         self.viimeisin_haku = _aika(data.get("viimeisin_haku"))
         self.varatila_kaytossa = data.get("varatila_kaytossa") is True
         tehty = data.get("varatila_tehty")
@@ -399,20 +467,51 @@ class PaikallinenOhjaus:
         await self.hae_ja_kasittele()
         await self.ilmoita_entiteetit()
 
+    def tila_versio(self, arvo: Any) -> None:
+        """Tila-kyselyn `aikataulu_versio` (Hub v5.34). Muuttunut versio haetaan heti."""
+        versio = _versio(arvo)
+        if versio is None or self.tunnus_kumottu:
+            return
+        self._tila_versio = versio
+        if not self._kaynnissa or versio == self.aikataulu_versio or self._versiohaku:
+            return  # käynnistyksessä aloitus hakee joka tapauksessa
+        _LOGGER.info("Aikataulun versio muuttui (%s → %s); haetaan heti", self.aikataulu_versio, versio)
+        self._versiohaku = True
+        self._tausta(self._hae_versio(), "aikataulu_versio")
+
+    async def _hae_versio(self) -> None:
+        try:
+            await self.hae_ja_kasittele()
+        finally:
+            self._versiohaku = False
+
     async def hae_ja_kasittele(self) -> None:
-        """Hae aikataulu ja käsittele heti. Epäonnistuessa jatketaan tallennetulla."""
+        """Hae aikataulu ja käsittele heti. 5xx/verkkovirheessä jatketaan tallennetulla
+        `voimassa_asti`-hetkeen asti; 401 = tunnus kumottu → ohjaus loppuu (varatila)."""
+        if self.tunnus_kumottu:
+            return
+        versio = self._tila_versio  # versio, jota tämä haku vastaa (kilpatilanne: ei uudempaa)
         try:
             data = await hae(self.hass, self._palvelin, self._tunnus, POLKU_AIKATAULU)
-        except TunnusVirhe:
+        except TunnusVirhe as err:
+            if err.kumottu:
+                await self.kumoa_tunnus("aikataulu")
+                return
             uusi, virhe = None, "siltatunnus ei kelpaa"
         except VarttivahtiVirhe as err:
             uusi, virhe = None, str(err)
         else:
             uusi = tarkista_aikataulu(data)
             virhe = None if uusi else "aikataulu ei kelpaa"
+            # Jos vastaus kertoo oman versionsa, se on tarkin; muuten tila-kyselyn versio.
+            versio = _versio(data.get("aikataulu_versio")) or versio
         async with self._lukko:
+            if self.tunnus_kumottu:
+                return
             nyt = dt_util.utcnow()
             if uusi is not None:
+                if versio is not None:
+                    self.aikataulu_versio = versio
                 self._ota_kayttoon(uusi, nyt)
             else:
                 _LOGGER.warning(
@@ -495,7 +594,7 @@ class PaikallinenOhjaus:
             for e in at["entiteetit"]:
                 if e["suojattu"]:
                     continue
-                vaihe = aktiivinen_vaihe(e, nyt)
+                vaihe = aktiivinen_vaihe(e, nyt) or lepovaihe(e, nyt)
                 if vaihe is None:
                     continue
                 t = self._tila.get(e["entiteetti"])
@@ -520,8 +619,8 @@ class PaikallinenOhjaus:
         if not at["komennot"]:
             for e, v, _ in tehtavat:
                 _LOGGER.info(
-                    "Komennot pois päältä: %s → %s%s jätetään suorittamatta (vaihe %s)",
-                    e["entiteetti"], v["toimi"], _arvo_teksti(v), v["id"],
+                    "Komennot pois päältä: %s → %s%s jätetään suorittamatta (%s)",
+                    e["entiteetti"], v["toimi"], _arvo_teksti(v), _nimi(v),
                 )
                 self._tila[e["entiteetti"]] = {"vaihe": v["id"], "ohitettu": False, "aika": nyt.isoformat()}
             return
@@ -530,13 +629,14 @@ class PaikallinenOhjaus:
         for e, v, uudelleen in tehtavat:
             eid = e["entiteetti"]
             tavoite = self._rajaa(eid, v["arvo"], e["rajat"]) if v["toimi"] == "aseta_c" else None
+            lepo = v.get("lepo") is True
             if at["kuiva_ajo"]:
                 _LOGGER.info(
-                    "Kuiva-ajo: %s → %s%s (vaihe %s, syy %s) – ei suoriteta",
-                    eid, v["toimi"], _arvo_teksti(v, tavoite), v["id"], v.get("syy"),
+                    "Kuiva-ajo: %s → %s%s (%s, syy %s) – ei suoriteta",
+                    eid, v["toimi"], _arvo_teksti(v, tavoite), _nimi(v), v.get("syy"),
                 )
                 self._tila[eid] = {"vaihe": v["id"], "ohitettu": False, "aika": nyt.isoformat()}
-                if not uudelleen:
+                if not uudelleen and not lepo:
                     kuittaukset.append(
                         _kuittaus(v["id"], True, lue_tila(self.hass, self.hass.states.get(eid)), nyt, kuiva=True)
                     )
@@ -547,13 +647,15 @@ class PaikallinenOhjaus:
             try:
                 await self._ohjaa(eid, v["toimi"], tavoite)
                 _LOGGER.info(
-                    "Vaihe %s: %s → %s%s (syy %s)%s",
-                    v["id"], eid, v["toimi"], _arvo_teksti(v, tavoite), v.get("syy"),
+                    "%s: %s → %s%s (syy %s)%s",
+                    _nimi(v).capitalize(), eid, v["toimi"], _arvo_teksti(v, tavoite), v.get("syy"),
                     " (palautettu käynnistyksessä)" if uudelleen else "",
                 )
             except Exception as err:  # noqa: BLE001 – mikä tahansa palveluvirhe = ok: false
                 ok = False
-                _LOGGER.warning("Vaihe %s (%s) epäonnistui: %s", v["id"], eid, err)
+                _LOGGER.warning("%s (%s) epäonnistui: %s", _nimi(v).capitalize(), eid, err)
+            if lepo:
+                continue  # lepotilaa ei kuitata (ei vaihetunnusta), vain kirjataan
             odotettavat.append((eid, v, ok, odotettu, uudelleen))
 
         luetut = await asyncio.gather(
@@ -657,18 +759,19 @@ class PaikallinenOhjaus:
 
     # --- Varatila ---
 
-    async def _varatila(self, nyt: datetime) -> None:
+    async def _varatila(self, nyt: datetime, kumottu: bool = False) -> None:
         at = self.aikataulu
         if at is None:
             return  # ei aikataulua koskaan: ei tietoa varatilasta, ei ohjata
-        if not self.varatila_kaytossa:
+        if not self.varatila_kaytossa or kumottu:
             self.varatila_kaytossa = True
             self._tila.clear()
-            _LOGGER.warning(
-                "Varatila: aikataulu päättyi %s eikä uutta saatu; termostaatit käyttäjän "
-                "normaaliin lämpöön, muut Home Assistantin omaan ohjaukseen",
-                at["voimassa_asti"],
-            )
+            if not kumottu:
+                _LOGGER.warning(
+                    "Varatila: aikataulu päättyi %s eikä uutta saatu; termostaatit käyttäjän "
+                    "normaaliin lämpöön, muut Home Assistantin omaan ohjaukseen",
+                    at["voimassa_asti"],
+                )
         for e in at["entiteetit"]:
             eid = e["entiteetti"]
             if e["suojattu"] or eid in self._varatila_tehty:
@@ -690,6 +793,48 @@ class PaikallinenOhjaus:
                 _LOGGER.info("Varatila: %s → %.1f °C (käyttäjän normaali)", eid, tavoite)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Varatila: %s epäonnistui: %s", eid, err)
+
+    # --- Kumottu tunnus (401) ---
+
+    def tunnus_kumottu_taustalla(self) -> None:
+        """Koordinaattorin tila-kysely sai 401."""
+        if not self.tunnus_kumottu:
+            self._tausta(self.kumoa_tunnus("tila"), "tunnus_kumottu")
+
+    async def kumoa_tunnus(self, kutsu: str) -> None:
+        """Hub v5.34: 401 = tunnus kumottu. Paikallinen ohjaus loppuu heti: varatila
+        (normaali → termostaatit kerran käyttäjän normaaliin, ha_oma → ei mitään),
+        tallennettu aikataulu ja kuittausjono tyhjennetään. Uusi tunnus = integraation
+        uudelleentunnistus, joka lataa integraation alusta."""
+        async with self._lukko:
+            if self.tunnus_kumottu:
+                return
+            self.tunnus_kumottu = True
+            _LOGGER.error(
+                "Varttivahti vastasi 401 (%s): siltatunnus on kumottu. Paikallinen ohjaus "
+                "lopetetaan heti ja siirrytään varatilaan; tallennettu aikataulu poistetaan. "
+                "Jatka luomalla sovelluksessa uusi siltatunnus ja tunnistautumalla uudelleen.",
+                kutsu,
+            )
+            for nimi in ("_ajastin", "_seuranta"):
+                peru = getattr(self, nimi)
+                if peru:
+                    peru()
+                setattr(self, nimi, None)
+            try:
+                await self._varatila(dt_util.utcnow(), kumottu=True)
+            except Exception:  # noqa: BLE001 – aikataulu poistetaan joka tapauksessa
+                _LOGGER.exception("Varatila kumotun tunnuksen jälkeen epäonnistui")
+            self.aikataulu = None
+            self.aikataulu_versio = None
+            self._tila_versio = None
+            self._tila.clear()
+            self._varatila_tehty.clear()
+            if self._jono:
+                _LOGGER.warning("Kuittausjonosta poistettiin %d kuittausta (tunnus kumottu)", len(self._jono))
+            self._jono.clear()
+            self._tallenna()
+            self._ilmoita()
 
     # --- Käsinmuutoksen tunnistus ---
 
@@ -723,7 +868,7 @@ class PaikallinenOhjaus:
             return
         t["ohitettu"] = True
         _LOGGER.info(
-            "Käsinmuutos: %s (%s) – ei ohjata ennen seuraavaa vaihetta (vaihe %s)",
+            "Käsinmuutos: %s (%s) – ei ohjata ennen seuraavaa vaihetta tai lepotilan rajaa (%s)",
             eid, luettu, t.get("vaihe"),
         )
         self._tallenna()
@@ -743,26 +888,54 @@ class PaikallinenOhjaus:
             _LOGGER.warning("Kuittausjonosta poistettiin %d vanhinta kuittausta", ennen - len(self._jono))
 
     async def laheta_jono(self) -> None:
-        """Lähetä jonossa olevat kuittaukset erissä (enintään 500). Epäonnistuessa jäävät jonoon."""
+        """Lähetä jonossa olevat kuittaukset erissä (enintään 500).
+
+        Hub v5.34 vastaa riveittäin {ok, vaiheet: [{id, tila}]}: jonosta poistetaan kaikki
+        paitsi `ohitettu`, jotka lähetetään uudelleen seuraavalla kierroksella. HTTP 400 =
+        virheellinen runko → erä pudotetaan. 5xx/verkkovirhe → jäävät jonoon. 401 → kumottu.
+        """
+        kumottu = False
         async with self._jono_lukko:
             for _ in range(4):  # raja 20 / min tunnusta kohden: korkeintaan 4 erää kerralla
-                if not self._jono:
-                    return
+                if not self._jono or self.tunnus_kumottu:
+                    break
                 era = self._jono[:KUITTAUS_ERA]
                 try:
                     vastaus = await laheta(
                         self.hass, self._palvelin, self._tunnus, POLKU_KUITTAUS, {"vaiheet": era}
                     )
+                except TunnusVirhe as err:
+                    kumottu = err.kumottu
+                    if not kumottu:
+                        _LOGGER.debug("Kuittausten lähetys epäonnistui (%s), jonossa %d", err, len(self._jono))
+                    break
                 except VarttivahtiVirhe as err:
+                    if err.status == 400:
+                        del self._jono[: len(era)]
+                        _LOGGER.warning(
+                            "Varttivahti hylkäsi kuittauserän (400, virheellinen runko): %d kuittausta "
+                            "poistettiin jonosta", len(era),
+                        )
+                        self._tallenna()
+                        self._ilmoita()
+                        continue
                     _LOGGER.debug("Kuittausten lähetys epäonnistui (%s), jonossa %d", err, len(self._jono))
-                    return
-                del self._jono[: len(era)]
-                tilat = Counter(
-                    str(x.get("tila")) for x in vastaus.get("vaiheet") or [] if isinstance(x, dict)
+                    break
+                rivit = [x for x in vastaus.get("vaiheet") or [] if isinstance(x, dict)]
+                ohitetut = {x.get("id") for x in rivit if x.get("tila") == "ohitettu"}
+                uudelleen = [k for k in era if k.get("id") in ohitetut]
+                self._jono = uudelleen + self._jono[len(era):]
+                tilat = Counter(str(x.get("tila")) for x in rivit)
+                _LOGGER.info(
+                    "Kuitattu %d vaihetta, Varttivahti: %s%s", len(era) - len(uudelleen), dict(tilat),
+                    f"; {len(uudelleen)} ohitettua lähetetään uudelleen" if uudelleen else "",
                 )
-                _LOGGER.info("Kuitattu %d vaihetta, Varttivahti: %s", len(era), dict(tilat))
                 self._tallenna()
                 self._ilmoita()
+                if uudelleen:
+                    break  # ohitetut uudelleen vasta seuraavalla kierroksella
+        if kumottu:
+            await self.kumoa_tunnus("kuittaus")
 
     # --- Entiteettilista ---
 
@@ -807,6 +980,8 @@ class PaikallinenOhjaus:
 
     async def ilmoita_entiteetit(self) -> None:
         """Lähetä entiteettilista, jos se muuttui (tai edellinen lähetys epäonnistui)."""
+        if self.tunnus_kumottu:
+            return
         rivit = self.keraa_entiteetit()
         if rivit == self._lahetetyt_entiteetit:
             return
@@ -814,6 +989,12 @@ class PaikallinenOhjaus:
             vastaus = await laheta(
                 self.hass, self._palvelin, self._tunnus, POLKU_ENTITEETIT, {"entiteetit": rivit}
             )
+        except TunnusVirhe as err:
+            if err.kumottu:
+                await self.kumoa_tunnus("entiteetit")
+            else:
+                _LOGGER.debug("Entiteettilistan lähetys epäonnistui: %s", err)
+            return
         except VarttivahtiVirhe as err:
             _LOGGER.debug("Entiteettilistan lähetys epäonnistui: %s", err)
             return
@@ -833,6 +1014,10 @@ def _lisatty_tai_poistettu(data: dict[str, Any]) -> bool:
     if not isinstance(eid, str) or eid.split(".", 1)[0] not in OHJATTAVAT:
         return False
     return data.get("old_state") is None or data.get("new_state") is None
+
+
+def _nimi(vaihe: dict[str, Any]) -> str:
+    return "lepotila" if vaihe.get("lepo") else f"vaihe {vaihe['id']}"
 
 
 def _arvo_teksti(vaihe: dict[str, Any], tavoite: float | None = None) -> str:
