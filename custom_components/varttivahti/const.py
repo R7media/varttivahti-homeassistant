@@ -52,3 +52,7 @@ LUKEMAT_EI_LIITETTY_TAUKO = timedelta(hours=1)
 # kuittaukset ja varaajan lukema menevät edelle).
 KUTSURAJA_MIN = 20
 LUKEMAT_VARA = 6
+
+# Vahdit (rajapinta v5.57): esim. pakkasvahti ohjaa laitetta paikallisesti HA-anturin
+# lukeman mukaan. Arvio anturin tilamuutoksesta ja varmistuksena tällä välillä.
+VAHTI_TARKISTUS = timedelta(seconds=60)

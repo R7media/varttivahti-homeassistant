@@ -69,6 +69,17 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - Integraatio ilmoittaa myös teho- (`power`, W/kW) ja energia-anturit (`energy`, Wh/kWh/MWh). Jokaisella anturilla on mukana laiteluokka ja yksikkö, jotta Varttivahti tarjoaa oikean anturin oikeaan käyttöön: lämpö- ja kosteusanturit huoneisiin, teho- ja energia-anturit laitteen kulutukseksi. Lista järjestetään luokittain: huoneanturit ensin, sitten läsnäolo, teho ja energia.
 - Kun valitset sovelluksessa Home Assistant -laitteelle teho- tai energia-anturin, integraatio lähettää sen lukemat Varttivahtiin. Laitteen kulutus näkyy silloin Energia- ja Kulutus-näkymissä Shelly-laitteiden rinnalla. Energia lähetetään kertymälukemana, ja Varttivahti jakaa sen tunneille. Puuttuva lukema on tyhjä, ei nolla.
 
+### Vahdit (0.7)
+
+- Vahti (esim. **pakkasvahti** tai kosteusvahti) ohjaa yhtä laitetta Home Assistantin oman anturin lukeman mukaan. Vahti, sen anturi ja rajat valitaan Varttivahti-sovelluksessa; integraatio saa ne aikataulun mukana ja päättää paikallisesti, joten vahti toimii myös Varttivahdin katkon aikana.
+- **Rajat ja hystereesi:** suunta *alle* sytyttää laitteen, kun lukema on enintään päälle-rajan, ja sammuttaa, kun lukema on vähintään pois-rajan (suunta *yli* päinvastoin). Rajojen välissä laite jää ennalleen.
+- **Lyhin käynti ja tauko:** tilaa ei vaihdeta ennen kuin laitteen nykyinen tila on kestänyt asetetun ajan (`min_kaynti_min`, `min_tauko_min`).
+- **Hiljainen anturi:** jos anturilla ei ole numeerista lukemaa (esim. *ei saatavilla*) tai lukema on vanhempi kuin `hiljaa_min`, laite asetetaan vahdin hiljaa-tilaan: päälle, pois tai ennalleen. °F-lämpö muunnetaan celsiuksiksi.
+- **Arvio** anturin muuttuessa ja varmistuksena minuutin välein. Komento lähetetään vain, jos laite ei jo ole halutussa tilassa (`switch`/`light`.`turn_on`/`turn_off`, termostaatti kuten paikallisessa ohjauksessa, muut `homeassistant.turn_on`/`turn_off`).
+- **Komennot vain, kun vahti ohjaa:** kuiva-ajossa (tai kun ohjaus ei ole päällä) integraatio kirjaa lokiin vain «tekisi: …» kerran tilannetta kohden, syineen. Aikataulun hätäkatkaisin (komennot pois) estää myös vahtien komennot.
+- **Vahti voittaa:** vahdin laitetta ei ohjata aikataulun vaiheilla eikä varatilalla. Vahdit jatkavat tallennetuilla asetuksilla myös aikataulun päätyttyä; kumottu tunnus lopettaa ne.
+- Vahtikomentoja ei kuitata Varttivahtiin (niillä ei ole vaihetunnusta); ne kirjataan lokiin. Diagnostiikka-anturin **Aikataulu** attribuutit `vahteja` (käytössä olevat) ja `vahdit_kuiva` (joista kuiva-ajossa).
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
@@ -125,6 +136,17 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 
 - The integration also reports power (`power`, W/kW) and energy sensors (`energy`, Wh/kWh/MWh). Each sensor carries its device class and unit so Varttivahti offers the right sensor for the right use: temperature and humidity for rooms, power and energy for a device's consumption. The list is ordered by class: room sensors first, then presence, power and energy.
 - When you pick a power or energy sensor for a Home Assistant device in the app, the integration sends its readings to Varttivahti, and the device's consumption appears in the Energy and Consumption views alongside Shelly devices. Energy is sent as a cumulative reading and Varttivahti splits it into hours. A missing reading is empty, not zero.
+
+### Watches (0.7)
+
+- A watch (e.g. a **frost watch** or humidity watch) controls one device according to a Home Assistant sensor reading. The watch, its sensor and limits are chosen in the Varttivahti app; the integration receives them with the schedule and decides locally, so watches keep working during Varttivahti outages.
+- **Limits and hysteresis:** direction *alle* (below) switches the device on when the reading is at or below the on-limit and off when it is at or above the off-limit (direction *yli*, above, the other way round). Between the limits the device is left as it is.
+- **Minimum run and pause:** the state is not changed until the device's current state has lasted the set time (`min_kaynti_min`, `min_tauko_min`).
+- **Silent sensor:** if the sensor has no numeric reading (e.g. *unavailable*) or the reading is older than `hiljaa_min`, the device is put into the watch's silent state: on, off or unchanged. °F temperatures are converted to Celsius.
+- **Evaluated** whenever the sensor changes and, as a safeguard, every minute. A command is sent only if the device is not already in the wanted state (`switch`/`light` `turn_on`/`turn_off`, thermostats as in local control, others `homeassistant.turn_on`/`turn_off`).
+- **Commands only when the watch controls:** in dry run (or while control is off) the integration only logs «tekisi: …» (would do) once per situation, with the reasons. The schedule's kill switch (commands off) also blocks watch commands.
+- **The watch wins:** a watch's device is not controlled by schedule steps or fallback mode. Watches continue with their stored settings after the schedule ends; a revoked token stops them.
+- Watch commands are not acknowledged to Varttivahti (they have no step id); they are logged. Diagnostic sensor **Schedule** attributes `vahteja` (active watches) and `vahdit_kuiva` (of which in dry run).
 
 ## Licence
 
