@@ -33,25 +33,39 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class VarttivahtiVirhe(Exception):
-    """Palvelimen vastaus ei kelpaa."""
+    """Palvelimen vastaus ei kelpaa. `status` = HTTP-tila, None verkkovirheessä."""
+
+    def __init__(self, viesti: str, status: int | None = None) -> None:
+        super().__init__(viesti)
+        self.status = status
 
 
 class TunnusVirhe(VarttivahtiVirhe):
-    """Siltatunnus on virheellinen tai kumottu."""
+    """Siltatunnus on virheellinen (403) tai kumottu (401)."""
+
+    @property
+    def kumottu(self) -> bool:
+        """Hub v5.34: 401 mistä tahansa kutsusta = tunnus kumottu."""
+        return self.status == 401
 
 
 async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str, Any]:
     """Hae tila. Tunnusta ei kirjata lokiin."""
+    return await hae(hass, palvelin, tunnus, POLKU_TILA)
+
+
+async def hae(hass: HomeAssistant, palvelin: str, tunnus: str, polku: str) -> dict[str, Any]:
+    """GET siltatunnuksella (tila, aikataulu). Tunnusta ei kirjata lokiin."""
     istunto = async_get_clientsession(hass)
-    url = palvelin.rstrip("/") + POLKU_TILA
+    url = palvelin.rstrip("/") + polku
     try:
         async with istunto.get(
             url, headers={OTSAKE_TUNNUS: tunnus}, timeout=KYSELY_AIKARAJA_S
         ) as vastaus:
             if vastaus.status in (401, 403):
-                raise TunnusVirhe("Siltatunnus ei kelpaa")
+                raise TunnusVirhe("Siltatunnus ei kelpaa", vastaus.status)
             if vastaus.status != 200:
-                raise VarttivahtiVirhe(f"Palvelin vastasi {vastaus.status}")
+                raise VarttivahtiVirhe(f"Palvelin vastasi {vastaus.status}", vastaus.status)
             data = await vastaus.json()
     except (ClientError, TimeoutError) as err:
         raise VarttivahtiVirhe("Yhteys palvelimeen epäonnistui") from err
@@ -73,9 +87,9 @@ async def laheta(
             url, json=runko, headers={OTSAKE_TUNNUS: tunnus}, timeout=KYSELY_AIKARAJA_S
         ) as vastaus:
             if vastaus.status in (401, 403):
-                raise TunnusVirhe("Siltatunnus ei kelpaa")
+                raise TunnusVirhe("Siltatunnus ei kelpaa", vastaus.status)
             if vastaus.status != 200:
-                raise VarttivahtiVirhe(f"Palvelin vastasi {vastaus.status}")
+                raise VarttivahtiVirhe(f"Palvelin vastasi {vastaus.status}", vastaus.status)
             data = await vastaus.json()
     except (ClientError, TimeoutError) as err:
         raise VarttivahtiVirhe("Yhteys palvelimeen epäonnistui") from err
@@ -109,14 +123,21 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._varaaja: str | None = entry.options.get(CONF_VARAAJA) or None
         self._varaaja_lukko = asyncio.Lock()
         self._toimintatilat: dict[str, str] = {}
+        self.aikataulu = None  # PaikallinenOhjaus, asetetaan __init__.py:ssä
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
             data = await hae_tila(self.hass, self._palvelin, self._tunnus)
         except TunnusVirhe as err:
+            if err.kumottu and self.aikataulu is not None:
+                # Kumottu tunnus lopettaa myös paikallisen ohjauksen heti (varatila).
+                self.aikataulu.tunnus_kumottu_taustalla()
             raise ConfigEntryAuthFailed(str(err)) from err
         except VarttivahtiVirhe as err:
             raise UpdateFailed(str(err)) from err
+        if self.aikataulu is not None:
+            # Hub v5.34: aikataulun versio tila-kyselyssä; muuttunut versio haetaan heti.
+            self.aikataulu.tila_versio(data.get("aikataulu_versio"))
         komennot = data.get("komennot")
         if self._varaaja or (isinstance(komennot, list) and komennot):
             # Taustalla: komennon odotus ei viivästytä antureita. Lukko pitää järjestyksen.

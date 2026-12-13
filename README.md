@@ -8,7 +8,7 @@ Tuo Varttivahdin tiedot Home Assistantiin antureiksi omia automaatioitasi varten
 
 - Vaatii Home Assistantin version 2024.12 tai uudemman.
 - Yhteys lähtee Home Assistantista Varttivahtiin (HTTPS). Kotiverkkoon ei avata porttia, eikä maksullista Home Assistant Cloudia (Nabu Casa) tarvita.
-- Integraatio ohjaa vain yhtä laitetta: asetuksissa valittua varaajaa (versiosta 0.2, ks. alla). Muuten se on vain luku.
+- Ohjaus: asetuksissa valittu varaaja (versiosta 0.2) ja Optimi-paketissa sovelluksessa ohjattaviksi liitetyt laitteet (paikallinen ohjaus, versiosta 0.3, ks. alla). Muuten integraatio on vain luku.
 - Puuttuva tai vanhentunut tieto näkyy tilana *ei saatavilla*, ei nollana. Ennusteet ovat omia entiteettejään (`ennuste: true`).
 
 ### Asennus (HACS)
@@ -28,6 +28,7 @@ Päivitykset tulevat HACSin kautta automaattisesti. Tunnuksen voi kumota sovellu
 | `binary_sensor.…_halpa_nyt` | Päällä halvan jakson aikana |
 | `binary_sensor.…_nosta_varaajaa` | Suositus (vain tieto) |
 | `sensor.…_alylataus_tila` | Älylatauksen päätös ja syy |
+| `sensor.…_aikataulu` | Paikallisen ohjauksen aikataulu voimassa asti (diagnostiikka) |
 
 ### Varaaja seuraa Koti/Poissa-tilaa (0.2)
 
@@ -41,13 +42,29 @@ Midea-varaaja (tai muu `water_heater`-entiteetti) voi seurata Varttivahdin Koti/
 - Kun varaaja on valittu, sen tila (päällä/pois, tavoite ja veden lämpö) lähetetään Varttivahtiin kerran minuutissa. Puuttuva lämpö lähetetään tyhjänä, ei nollana.
 - Palvelut: `water_heater.turn_on`/`turn_off`, tai jos laite ei tue niitä, `set_operation_mode` (`off` / laitteen oma päällä-tila), sekä `set_temperature`.
 
+### Paikallinen ohjaus (0.3)
+
+Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palvelimella hintojen mukaan, ja Home Assistant suorittaa sen paikallisesti omilla palveluillaan (`climate.set_temperature`, `climate.turn_on`/`turn_off`, `light.turn_on`/`turn_off`, `switch.turn_on`/`turn_off`). Laitteet voivat olla mitä tahansa, mitä Home Assistant ohjaa: Shelly, Zigbee, Z-Wave, Matter.
+
+- **Vaatii Optimi-paketin.** Plus ja maksuton näkevät Home Assistantissa vain hinnat ja suositukset.
+- **Roolit ja huoneet valitaan Varttivahti-sovelluksessa:** Oma → Home Assistant → *Ohjattavat laitteet*. Integraatio ilmoittaa Varttivahdille käytettävissä olevat `climate`-, `light`- ja `switch`-entiteetit nimineen ja alueineen (enintään 300), kun ne muuttuvat. Mitään ei ohjata ennen kuin liität laitteen sovelluksessa.
+- **Toimii Varttivahdin katkon aikana:** aikataulu haetaan heti, kun Varttivahti ilmoittaa uudesta versiosta (tarkistus minuutin välein), muuten 15 minuutin välein, ja tallennetaan Home Assistantiin, joten ohjaus jatkuu myös uudelleenkäynnistyksen jälkeen ja silloin, kun Varttivahti ei vastaa, aikataulun loppuun (`voimassa_asti`, julkaistut hinnat, noin 12–35 h) asti.
+- **Lepotila vaiheiden välissä:** kun vaihe päättyy eikä seuraava ala samalla hetkellä, laite palaa lepotilaan: valaistus pois, lattialämmitys käyttäjän normaaliin lämpöön. Releitä ja suojattuja laitteita ei kosketa. Lepotilaa ei kuitata, se kirjataan lokiin.
+- **Sen jälkeen varatila:** jos uutta aikataulua ei saada, termostaatit asetetaan kerran käyttäjän normaaliin lämpöön ja valot ja releet jäävät Home Assistantin omiin ajastuksiin. Hintasäästöä ei arvata. Siirtyminen varatilaan ja siitä pois kirjataan lokiin.
+- **Kumottu tunnus lopettaa ohjauksen heti:** kun Varttivahti vastaa, että tunnus on kumottu (401), integraatio siirtyy varatilaan, poistaa tallennetun aikataulun ja pyytää tunnistautumaan uudelleen. Katkos tai palvelinvirhe ei lopeta ohjausta.
+- **Suojattuja laitteita ei koskaan ohjata.** Termostaatin tavoite rajataan aina paikallisesti sovelluksessa asetettuihin rajoihin (ja laitteen omiin rajoihin).
+- **Käsinmuutos voittaa:** jos muutat laitetta itse (sovellus, kytkin, automaatio), Varttivahti ei palauta sitä ennen aikataulun seuraavaa vaihetta tai lepotilan alkua. Muutos kirjataan lokiin.
+- **Kuiva-ajo ja hätäkatkaisin** tulevat aikataulun mukana: kuiva-ajossa integraatio vain kirjaa, mitä tekisi, ja kun komennot on kytketty pois, mitään ei suoriteta.
+- **Kuittaus:** jokaisen vaiheen jälkeen integraatio lukee laitteen todellisen tilan (odottaa enintään 15 s) ja kuittaa sen Varttivahtiin. Pyydettyä arvoa ei kopioida; tuntematon tila lähetetään tyhjänä. Katkon aikana kuittaukset odottavat jonossa ja lähtevät, kun yhteys palaa.
+- Diagnostiikka-anturi **Aikataulu** (laitteella Varttivahti tai paikkasi nimi): aikataulu voimassa asti, attribuutit `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
 
 - Requires Home Assistant 2024.12 or newer.
 - The connection starts from Home Assistant (HTTPS). No port is opened and Home Assistant Cloud (Nabu Casa) is not needed.
-- The integration controls only one device: the water heater you select in its options (from version 0.2, see below). Otherwise it is read-only.
+- Control: the water heater you select in its options (from version 0.2) and, with the Optimi plan, the devices you assign for control in the app (local control, from version 0.3, see below). Otherwise the integration is read-only.
 - Missing or stale data shows as *unavailable*, never zero. Forecasts are separate entities (`ennuste: true`).
 
 ### Install (HACS)
@@ -70,6 +87,22 @@ A Midea water heater (or any `water_heater` entity) can follow Varttivahti's Hom
 - After a command the integration re-reads the water heater state from Home Assistant and acknowledges it. Varttivahti confirms the command only if the reported state matches the request (on/off and target within ±0.5 °C); otherwise the app shows «not confirmed» with the reason.
 - While a water heater is selected, its state (on/off, target and water temperature) is sent to Varttivahti once a minute. A missing temperature is sent as empty, never zero.
 - Services: `water_heater.turn_on`/`turn_off`, or `set_operation_mode` (`off` / the device's own on mode) if those are not supported, and `set_temperature`.
+
+### Local control (0.3)
+
+Varttivahti computes a price-based schedule for floor heating, lighting and relays on its server, and Home Assistant executes it locally with its own services (`climate.set_temperature`, `climate.turn_on`/`turn_off`, `light.turn_on`/`turn_off`, `switch.turn_on`/`turn_off`). Devices can be anything Home Assistant controls: Shelly, Zigbee, Z-Wave, Matter.
+
+- **Requires the Optimi plan.** Plus and free plans only see prices and recommendations in Home Assistant.
+- **Roles and rooms are assigned in the Varttivahti app:** Oma → Home Assistant → *Ohjattavat laitteet* (controlled devices). The integration reports the available `climate`, `light` and `switch` entities with names and areas (max 300) whenever they change. Nothing is controlled until you assign a device in the app.
+- **Works during Varttivahti outages:** the schedule is fetched as soon as Varttivahti reports a new version (checked every minute), otherwise every 15 minutes, and stored in Home Assistant, so control continues after a restart and while Varttivahti is unreachable, until the end of the schedule (`voimassa_asti`, published prices, roughly 12–35 h).
+- **Rest state (lepotila) between steps:** when a step ends and the next one does not start at the same moment, the device returns to its rest state: lights off, floor heating to the user's normal temperature. Relays and protected devices are not touched. Rest states are logged, not acknowledged.
+- **Then fallback mode (varatila):** if no new schedule arrives, thermostats are set once to the user's normal temperature and lights and relays are left to Home Assistant's own schedules. No price savings are guessed. Entering and leaving fallback mode is logged.
+- **A revoked token stops control immediately:** when Varttivahti answers that the token is revoked (401), the integration switches to fallback mode, deletes the stored schedule and asks you to re-authenticate. Outages and server errors do not stop control.
+- **Protected devices are never controlled.** Thermostat targets are always clamped locally to the limits set in the app (and the device's own limits).
+- **A manual change wins:** if you change a device yourself (app, switch, automation), Varttivahti does not override it until the next step of the schedule or the start of the rest state. The change is logged.
+- **Dry run and kill switch** come with the schedule: in dry run the integration only logs what it would do, and when commands are disabled nothing is executed.
+- **Acknowledgement:** after each step the integration re-reads the device's actual state (waiting up to 15 s) and acknowledges it to Varttivahti. Requested values are never copied; an unknown state is sent empty. During an outage acknowledgements are queued and sent when the connection returns.
+- Diagnostic sensor **Schedule** (on the Varttivahti device or your location name): schedule valid until; attributes `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
 
 ## Licence
 
