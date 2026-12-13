@@ -121,6 +121,9 @@ def liitetyt_anturit(data: Any) -> list[str] | None:
     """
     if not isinstance(data, dict) or not isinstance(data.get("entiteetit"), list):
         return None
+    # Hub v5.37: ilman Optimia entiteetit on tyhjä, eikä anturiliitoksia ole → ei lähetetä mitään.
+    if data.get("optimi") is False:
+        return []
     anturirivit = [
         r for r in data["entiteetit"]
         if isinstance(r, dict) and isinstance(r.get("entiteetti"), str)
