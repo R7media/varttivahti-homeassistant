@@ -35,6 +35,7 @@ from typing import Any
 
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    ATTR_UNIT_OF_MEASUREMENT,
     ATTR_SUPPORTED_FEATURES,
     ATTR_TEMPERATURE,
     EVENT_STATE_CHANGED,
@@ -69,7 +70,7 @@ from .const import (
     POLKU_ENTITEETIT,
     POLKU_KUITTAUS,
 )
-from .anturit import ANTURIT, AnturiLukemat, laite_tunniste, liitetyt_anturit, on_anturi
+from .anturit import ANTURIT, LUOKKA_JARJESTYS, AnturiLukemat, laite_tunniste, laiteluokka, liitetyt_anturit, on_anturi
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
 from .varaaja import celsiuksiksi, jarjestelman_yksikkoon
 
@@ -1062,7 +1063,16 @@ class PaikallinenOhjaus:
             tunniste = laite_tunniste(laite, merkinta.platform if merkinta else None)
             if tunniste:
                 rivi["laite_tunniste"] = tunniste
+            if anturi:
+                # 0.6.0 (Hub v5.61): luokka ja yksikkö, jotta Varttivahti tarjoaa oikeat anturit oikeisiin rooleihin.
+                luokka = laiteluokka(tila, merkinta)
+                if luokka:
+                    rivi["luokka"] = luokka
+                yksikko = tila.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
+                if isinstance(yksikko, str) and yksikko:
+                    rivi["yksikko"] = yksikko[:16]
             (anturit if anturi else ohjattavat).append(rivi)
+        anturit.sort(key=lambda r: (LUOKKA_JARJESTYS.get(r.get("luokka"), 9), r["entiteetti"]))
         rivit = ohjattavat + anturit
         if len(rivit) > ENTITEETIT_MAX:
             if not self._liikaa_kirjattu:
@@ -1096,9 +1106,10 @@ class PaikallinenOhjaus:
             _LOGGER.debug("Entiteettilistan lähetys epäonnistui: %s", err)
             return
         self._lahetetyt_entiteetit = rivit
-        self.ilmoitetut_anturit = [
+        # Aakkosjärjestyksessä (lista lähetetään luokan mukaan järjestettynä, 0.6.0).
+        self.ilmoitetut_anturit = sorted(
             r["entiteetti"] for r in rivit if r["entiteetti"].split(".", 1)[0] in ANTURIT
-        ]
+        )
         _LOGGER.info(
             "Entiteettilista lähetetty: %d, Varttivahti hyväksyi %s", len(rivit), vastaus.get("entiteetteja")
         )
