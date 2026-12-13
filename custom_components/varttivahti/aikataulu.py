@@ -1,4 +1,4 @@
-"""Paikallinen ohjaus (rajapinta v5.34): Hub laatii aikataulun, Home Assistant suorittaa.
+"""Paikallinen ohjaus (rajapinta v5.34, vahdit v5.57): Hub laatii aikataulun, Home Assistant suorittaa.
 
 Aivot Hubissa, kädet kotona. Integraatio
 1) ilmoittaa Hubille ohjattavat HA-entiteetit (climate, light, switch), kun ne muuttuvat,
@@ -12,7 +12,10 @@ Aivot Hubissa, kädet kotona. Integraatio
 5) siirtyy varatilaan, kun aikataulu loppuu eikä uutta saada,
 6) lopettaa ohjauksen heti ja siirtyy varatilaan, kun Hub vastaa 401 (tunnus kumottu),
 7) (v0.4, Hub v5.36/v5.37) ilmoittaa listassa myös lämpö-, kosteus- ja läsnäoloanturit ja
-   laitteen `laite_tunniste`n, ja lähettää liitettyjen anturien lukemat (anturit.py).
+   laitteen `laite_tunniste`n, ja lähettää liitettyjen anturien lukemat (anturit.py),
+8) (v0.7, Hub v5.57) ohjaa vahdit (rooli `vahti`, esim. pakkasvahti) paikallisesti HA-anturin
+   lukeman mukaan: rajat ja hystereesi, min_kaynti/min_tauko, hiljaisen anturin tila.
+   Komento vain, kun `ohjaa` on true; muuten kirjataan «tekisi». Vahti voittaa vaiheet.
 
 Turvat:
 - `komennot: false` → ei suoriteta mitään, vain kirjataan. `kuiva_ajo` → ei suoriteta,
@@ -69,6 +72,7 @@ from .const import (
     POLKU_AIKATAULU,
     POLKU_ENTITEETIT,
     POLKU_KUITTAUS,
+    VAHTI_TARKISTUS,
 )
 from .anturit import ANTURIT, LUOKKA_JARJESTYS, AnturiLukemat, laite_tunniste, laiteluokka, liitetyt_anturit, on_anturi
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
@@ -236,6 +240,128 @@ def _versio(arvo: Any) -> str | None:
     return arvo.lower()
 
 
+# --- Vahdit (Hub v5.57) ---
+
+VAHTI_ROOLI = "vahti"
+VAHTI_SUUNNAT = ("alle", "yli")
+HILJAA_TILAT = ("paalle", "pois", "ennallaan")
+VAHTI_HILJAA_MIN = 30  # jos Hub ei kerro hiljaa_min-arvoa
+VAHTI_SYYT_MAX = 10
+
+
+def _vahti(raaka: Any, rivi: dict[str, Any]) -> dict[str, Any] | None:
+    """Hub v5.57: vahdin (esim. pakkasvahti) asetukset entiteettirivillä, rooli `vahti`.
+    { id, nimi, mitta, suunta, paalle_raja, pois_raja, min_kaynti_min, min_tauko_min,
+    hiljaa_min, hiljaa_tila, anturi, kaytossa, ohjaa, kuiva_ajo, syyt }.
+    Kelpaamaton vahti → None (ei ohjata mitään). Tuntemattomat kentät ohitetaan."""
+    if not isinstance(raaka, dict):
+        return None
+    anturi, suunta = raaka.get("anturi"), raaka.get("suunta")
+    paalle, pois = _luku(raaka.get("paalle_raja")), _luku(raaka.get("pois_raja"))
+    if not isinstance(anturi, str) or not anturi.startswith("sensor.") or suunta not in VAHTI_SUUNNAT:
+        return None
+    if paalle is None or pois is None:
+        return None
+    # Hystereesi väärin päin (raja-arvot ristissä) → laite heiluisi: ei kelpaa.
+    if (suunta == "alle" and paalle > pois) or (suunta == "yli" and paalle < pois):
+        return None
+
+    def ei_negatiivinen(arvo: Any) -> float:
+        luku = _luku(arvo)
+        return luku if luku is not None and luku > 0 else 0.0
+
+    hiljaa = _luku(raaka.get("hiljaa_min"))
+    hiljaa_tila = raaka.get("hiljaa_tila")
+    syyt = raaka.get("syyt")
+    return {
+        "id": raaka.get("id") if isinstance(raaka.get("id"), (str, int)) and not isinstance(raaka.get("id"), bool) else None,
+        "nimi": raaka.get("nimi") if isinstance(raaka.get("nimi"), str) else None,
+        "mitta": raaka.get("mitta") if raaka.get("mitta") in ("lampotila", "kosteus") else None,
+        "suunta": suunta,
+        "paalle_raja": paalle,
+        "pois_raja": pois,
+        "min_kaynti_min": ei_negatiivinen(raaka.get("min_kaynti_min")),
+        "min_tauko_min": ei_negatiivinen(raaka.get("min_tauko_min")),
+        "hiljaa_min": hiljaa if hiljaa is not None and hiljaa > 0 else VAHTI_HILJAA_MIN,
+        # Tuntematon hiljaa_tila → ennallaan (ei koske laitteeseen).
+        "hiljaa_tila": hiljaa_tila if hiljaa_tila in HILJAA_TILAT else "ennallaan",
+        "anturi": anturi,
+        "kaytossa": raaka.get("kaytossa") is not False,
+        # Komennetaan vain, kun ohjaa on nimenomaan true eikä kuiva_ajo ole true.
+        "ohjaa": raaka.get("ohjaa") is True,
+        "kuiva_ajo": raaka.get("kuiva_ajo") is True,
+        # Vahtirivillä ei yleensä ole suojattu-kenttää; vain nimenomainen true estää ohjauksen.
+        "suojattu": rivi.get("suojattu") is True,
+        "syyt": [str(s) for s in syyt if isinstance(s, (str, int, float))][:VAHTI_SYYT_MAX]
+        if isinstance(syyt, list) else [],
+    }
+
+
+def vahti_lukema(hass: HomeAssistant, vahti: dict[str, Any], nyt: datetime) -> float | None:
+    """Vahdin anturin lukema numerona, tai None = anturi hiljaa (ei lukemaa, ei saatavilla,
+    ei-numeerinen tai vanhempi kuin hiljaa_min). °F-lämpö muunnetaan celsiuksiksi."""
+    tila = hass.states.get(vahti["anturi"])
+    if tila is None or tila.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "", None):
+        return None
+    try:
+        arvo = float(tila.state)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(arvo):
+        return None
+    if vahti.get("mitta") != "kosteus" and tila.attributes.get(ATTR_UNIT_OF_MEASUREMENT) == "°F":
+        arvo = (arvo - 32.0) * 5.0 / 9.0
+    aika = getattr(tila, "last_reported", None) or tila.last_updated
+    if aika is None or (nyt - aika).total_seconds() > vahti["hiljaa_min"] * 60:
+        return None
+    return arvo
+
+
+def vahti_haluttu(vahti: dict[str, Any], lukema: float | None) -> tuple[str | None, str]:
+    """Haluttu tila lukeman perusteella: ('paalle' | 'pois' | None = ennallaan, syy)."""
+    if lukema is None:
+        hiljaa = vahti["hiljaa_tila"]
+        return (None if hiljaa == "ennallaan" else hiljaa), f"anturi hiljaa, hiljaa_tila {hiljaa}"
+    p, q = vahti["paalle_raja"], vahti["pois_raja"]
+    if vahti["suunta"] == "alle":
+        paalle, pois, mp, mq = lukema <= p, lukema >= q, "≤", "≥"
+    else:
+        paalle, pois, mp, mq = lukema >= p, lukema <= q, "≥", "≤"
+    if paalle and not pois:
+        return "paalle", f"lukema {lukema:g} {mp} {p:g}"
+    if pois and not paalle:
+        return "pois", f"lukema {lukema:g} {mq} {q:g}"
+    return None, f"lukema {lukema:g} rajojen välissä"
+
+
+def vahti_paatos(hass: HomeAssistant, vahti: dict[str, Any], eid: str, nyt: datetime) -> dict[str, Any]:
+    """Vahdin päätös: {haluttu, toimi, syy, paalla}. `toimi` on komento, joka tehdään nyt
+    (None = ei mitään: ennallaan, jo halutussa tilassa, laite ei saatavilla tai
+    min_kaynti/min_tauko kesken). `paalla` = laitteen nykyinen tila (None = ei tiedossa)."""
+    haluttu, syy = vahti_haluttu(vahti, vahti_lukema(hass, vahti, nyt))
+    laite = hass.states.get(eid)
+    if laite is None or laite.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "", None):
+        return {"haluttu": haluttu, "toimi": None, "syy": f"{syy}; laite ei saatavilla", "paalla": None}
+    paalla = laite.state != STATE_OFF
+    tulos = {"haluttu": haluttu, "toimi": None, "syy": syy, "paalla": paalla}
+    if haluttu is None or paalla == (haluttu == "paalle"):
+        return tulos  # ennallaan tai jo halutussa tilassa: ei turhaa komentoa
+    raja_min = vahti["min_kaynti_min"] if paalla else vahti["min_tauko_min"]
+    kesto_s = (nyt - laite.last_changed).total_seconds()
+    if kesto_s < raja_min * 60:
+        tulos["syy"] = f"{syy}; {'min_kaynti' if paalla else 'min_tauko'} kesken ({kesto_s / 60:.1f}/{raja_min:g} min)"
+        return tulos
+    tulos["toimi"] = haluttu
+    return tulos
+
+
+def vahti_entiteetit(at: dict[str, Any] | None) -> set[str]:
+    """Vahtien entiteetit: näitä ei ohjata aikataulun vaiheilla eikä varatilalla (vahti voittaa)."""
+    if not at:
+        return set()
+    return {e["entiteetti"] for e in at["entiteetit"] if e.get("rooli") == VAHTI_ROOLI or e.get("vahti")}
+
+
 def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     """Palvelimen aikataulu → normalisoitu muoto, tai None jos se ei kelpaa.
 
@@ -261,7 +387,8 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
         verkkotunnus = eid.split(".", 1)[0]
         vt = raaka.get("varatila") if isinstance(raaka.get("varatila"), dict) else {}
         tyyppi = vt.get("tyyppi") if vt.get("tyyppi") in VARATILAT else "ha_oma"
-        vaiheet = [v for v in (_vaihe(x, verkkotunnus) for x in raaka.get("vaiheet") or []) if v]
+        raaka_vaiheet = raaka.get("vaiheet")
+        vaiheet = [v for v in (_vaihe(x, verkkotunnus) for x in (raaka_vaiheet if isinstance(raaka_vaiheet, list) else [])) if v]
         vaiheet.sort(key=lambda v: v["alku"])
         entiteetit.append(
             {
@@ -273,6 +400,8 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
                 "rajat": _rajat(raaka.get("rajat")),
                 "lepotila": _lepotila(raaka.get("lepotila"), verkkotunnus),
                 "vaiheet": vaiheet,
+                # Hub v5.57: vahti (rooli `vahti`, vaiheet tyhjä lista). Muilla rooleilla None.
+                "vahti": _vahti(raaka.get("vahti"), raaka) if raaka.get("rooli") == VAHTI_ROOLI else None,
             }
         )
     laadittu = _aika(data.get("laadittu"))
@@ -387,6 +516,12 @@ class PaikallinenOhjaus:
         self.liitetyt_anturit: list[str] | None = None
         self.ilmoitetut_anturit: list[str] = []
         self.anturit = AnturiLukemat(self)
+        # Vahdit (v0.7, Hub v5.57): paikallinen ohjaus anturin lukeman mukaan.
+        self._vahti_lukko = asyncio.Lock()
+        self._vahti_seuranta: Callable[[], None] | None = None
+        self._vahti_ajastin: Callable[[], None] | None = None
+        self._vahti_kirjattu: dict[str, Any] = {}  # entiteetti → viimeksi kirjattu päätös
+        self._vahdit_edellinen: list[tuple[str, dict[str, Any]]] | None = None
 
     @property
     def palvelin(self) -> str:
@@ -412,7 +547,7 @@ class PaikallinenOhjaus:
             peru()
         self._peruttavat.clear()
         self.anturit.pysayta()
-        for nimi in ("_ajastin", "_seuranta", "_entiteetti_ajastin"):
+        for nimi in ("_ajastin", "_seuranta", "_entiteetti_ajastin", "_vahti_seuranta", "_vahti_ajastin"):
             peru = getattr(self, nimi)
             if peru:
                 peru()
@@ -442,6 +577,7 @@ class PaikallinenOhjaus:
         # Ensin tallennettu aikataulu (toimii ilman Hubia), sitten haku ja entiteettilista.
         async with self._lukko:
             await self._kasittele(dt_util.utcnow(), kaynnistys=True)
+        self._paivita_vahdit()  # tallennetun aikataulun vahdit heti, ilman Hubia
         await self.hae_ja_kasittele()
         await self.ilmoita_entiteetit()
 
@@ -476,6 +612,7 @@ class PaikallinenOhjaus:
 
     def attribuutit(self) -> dict[str, Any]:
         at = self.aikataulu
+        vahdit = self.vahdit()
         return {
             "laadittu": at.get("laadittu") if at else None,
             "entiteetteja": len(at["entiteetit"]) if at else 0,
@@ -486,6 +623,9 @@ class PaikallinenOhjaus:
             # liitettyjen anturien määrä; None = ei tiedossa (lähetetään kaikista ilmoitetuista)
             "liitetyt_anturit": len(self.liitetyt_anturit) if self.liitetyt_anturit is not None else None,
             "tunnus_kumottu": self.tunnus_kumottu,
+            # v0.7: käytössä olevat vahdit ja niistä ne, jotka vain kirjaavat (kuiva-ajo / ei ohjaa)
+            "vahteja": len(vahdit),
+            "vahdit_kuiva": sum(1 for _, v in vahdit if not self._vahti_komentaa(v)),
         }
 
     # --- Tallennus ---
@@ -617,6 +757,7 @@ class PaikallinenOhjaus:
                 uusi["komennot"], uusi["kuiva_ajo"],
             )
         self._seuraa(mukana_ohjattavat(uusi))
+        self._paivita_vahdit()  # uusi aikataulu (myös versiomuutos): vahtien kuuntelijat vaihdetaan
         self._tallenna()
 
     # --- Ajastus ---
@@ -669,9 +810,10 @@ class PaikallinenOhjaus:
             if kaynnistys:
                 self._seuraa(mukana_ohjattavat(at))
             tehtavat: list[tuple[dict[str, Any], dict[str, Any], bool]] = []
+            vahdin = vahti_entiteetit(at)
             for e in at["entiteetit"]:
-                if e["suojattu"]:
-                    continue
+                if e["suojattu"] or e["entiteetti"] in vahdin:
+                    continue  # suojattu, tai vahti ohjaa (vahti voittaa vaiheet)
                 vaihe = aktiivinen_vaihe(e, nyt)
                 # Hub v5.41: huoneanturin ehto (jo lämmin / mukavuuslattia) arvioidaan paikallisesti.
                 if vaihe is not None and ehto_tayttyy(self.hass, vaihe.get("ehto"), nyt) is False:
@@ -856,10 +998,11 @@ class PaikallinenOhjaus:
                     "normaaliin lämpöön, muut Home Assistantin omaan ohjaukseen",
                     at["voimassa_asti"],
                 )
+        vahdin = vahti_entiteetit(at)
         for e in at["entiteetit"]:
             eid = e["entiteetti"]
-            if e["suojattu"] or eid in self._varatila_tehty:
-                continue
+            if e["suojattu"] or eid in self._varatila_tehty or eid in vahdin:
+                continue  # vahti jatkaa omaa ohjaustaan myös varatilassa
             self._varatila_tehty.add(eid)
             vt = e["varatila"]
             if vt["tyyppi"] != "normaali" or vt["arvo"] is None or not eid.startswith("climate."):
@@ -900,7 +1043,7 @@ class PaikallinenOhjaus:
                 "Jatka luomalla sovelluksessa uusi siltatunnus ja tunnistautumalla uudelleen.",
                 kutsu,
             )
-            for nimi in ("_ajastin", "_seuranta"):
+            for nimi in ("_ajastin", "_seuranta", "_vahti_seuranta", "_vahti_ajastin"):
                 peru = getattr(self, nimi)
                 if peru:
                     peru()
@@ -914,6 +1057,8 @@ class PaikallinenOhjaus:
             self._tila_versio = None
             self._tila.clear()
             self._varatila_tehty.clear()
+            self._vahti_kirjattu.clear()
+            self._vahdit_edellinen = None
             if self._jono:
                 _LOGGER.warning("Kuittausjonosta poistettiin %d kuittausta (tunnus kumottu)", len(self._jono))
             self._jono.clear()
@@ -922,6 +1067,133 @@ class PaikallinenOhjaus:
             self.anturit.tyhjenna()
             self._tallenna()
             self._ilmoita()
+
+    # --- Vahdit (v0.7, Hub v5.57) ---
+
+    def vahdit(self) -> list[tuple[str, dict[str, Any]]]:
+        """Käytössä olevat, kelvolliset vahdit (entiteetti, vahti); sama entiteetti kerran.
+        Vahdit jatkavat tallennetulla aikataululla myös `voimassa_asti`-hetken jälkeen
+        (paikallinen turva, ei hintatietoa); kumottu tunnus lopettaa ne."""
+        at = self.aikataulu
+        if not at or self.tunnus_kumottu:
+            return []
+        tulos: dict[str, dict[str, Any]] = {}
+        for e in at["entiteetit"]:
+            v = e.get("vahti")
+            if v and v["kaytossa"] and e["entiteetti"] not in tulos:
+                tulos[e["entiteetti"]] = v
+        return list(tulos.items())
+
+    def _vahti_komentaa(self, vahti: dict[str, Any]) -> bool:
+        """Komento vain, kun ohjaa on true, kuiva_ajo ei ole true, rivi ei ole nimenomaan
+        suojattu ja aikataulun hätäkatkaisin (`komennot`) sallii. Muuten vain loki «tekisi»."""
+        at = self.aikataulu
+        return bool(
+            at and at["komennot"] and vahti["ohjaa"] and not vahti["kuiva_ajo"] and not vahti["suojattu"]
+        )
+
+    def _paivita_vahdit(self) -> None:
+        """Vaihda vahtien kuuntelijat nykyisen aikataulun mukaisiksi ja arvioi heti."""
+        for nimi in ("_vahti_seuranta", "_vahti_ajastin"):
+            peru = getattr(self, nimi)
+            if peru:
+                peru()
+            setattr(self, nimi, None)
+        if self._pysaytetty or self.tunnus_kumottu:
+            return
+        at = self.aikataulu
+        if at:
+            for e in at["entiteetit"]:
+                if e.get("rooli") == VAHTI_ROOLI and not e.get("vahti"):
+                    _LOGGER.warning("Vahti %s: asetukset eivät kelpaa; entiteettiä ei ohjata", e["entiteetti"])
+        vahdit = self.vahdit()
+        if vahdit != self._vahdit_edellinen:
+            self._vahdit_edellinen = vahdit
+            mukana = {eid for eid, _ in vahdit}
+            for eid in list(self._vahti_kirjattu):
+                if eid not in mukana:
+                    del self._vahti_kirjattu[eid]
+            if vahdit:
+                _LOGGER.info(
+                    "Vahdit: %d käytössä (%s)",
+                    len(vahdit),
+                    ", ".join(
+                        f"{v['nimi'] or v['id'] or eid}: {eid} ← {v['anturi']}, "
+                        f"{'ohjaa' if self._vahti_komentaa(v) else 'kuiva-ajo'}"
+                        for eid, v in vahdit
+                    ),
+                )
+        if not vahdit:
+            return
+        anturit = sorted({v["anturi"] for _, v in vahdit})
+        self._vahti_seuranta = async_track_state_change_event(self.hass, anturit, self._vahti_anturi_muuttui)
+        self._vahti_ajastin = async_track_time_interval(self.hass, self._vahti_vali, VAHTI_TARKISTUS)
+        if self._kaynnissa:
+            self._tausta(self.arvioi_vahdit(), "vahdit")
+
+    @callback
+    def _vahti_anturi_muuttui(self, _event: Event) -> None:
+        self._tausta(self.arvioi_vahdit(), "vahti_anturi")
+
+    @callback
+    def _vahti_vali(self, _nyt: datetime) -> None:
+        self._tausta(self.arvioi_vahdit(), "vahti_vali")
+
+    async def arvioi_vahdit(self) -> None:
+        """Arvioi kaikki vahdit nyt. Ei ennen kuin HA on käynnistynyt (anturit latautumatta)."""
+        if not self._kaynnissa or self._pysaytetty or self.tunnus_kumottu:
+            return
+        async with self._vahti_lukko:
+            nyt = dt_util.utcnow()
+            for eid, vahti in self.vahdit():
+                try:
+                    await self._arvioi_vahti(eid, vahti, nyt)
+                except Exception:  # noqa: BLE001 – yksi vahti ei saa kaataa muita
+                    _LOGGER.exception("Vahdin %s arviointi epäonnistui", eid)
+
+    async def _arvioi_vahti(self, eid: str, vahti: dict[str, Any], nyt: datetime) -> None:
+        paatos = vahti_paatos(self.hass, vahti, eid, nyt)
+        toimi = paatos["toimi"]
+        nimi = vahti["nimi"] or vahti["id"] or eid
+        syyt = ", ".join(vahti["syyt"]) or "-"
+        komentaa = self._vahti_komentaa(vahti)
+        # Kirjataan kerran tilamuutosta kohden: sama päätös samalla laitteen tilalla ei toistu.
+        avain = (toimi, paatos["paalla"], komentaa)
+        uusi = self._vahti_kirjattu.get(eid) != avain
+        self._vahti_kirjattu[eid] = avain
+        if toimi is None:
+            if uusi:
+                _LOGGER.debug("Vahti %s (%s): ei komentoa (%s)", nimi, eid, paatos["syy"])
+            return
+        if not komentaa:
+            if uusi:
+                _LOGGER.info(
+                    "Vahti %s (%s): tekisi: %s → %s (%s; %s; syyt: %s) – ei suoriteta",
+                    nimi, eid, eid, toimi, paatos["syy"],
+                    "komennot pois päältä" if not (self.aikataulu or {}).get("komennot")
+                    else "kuiva-ajo" if vahti["kuiva_ajo"] or not vahti["ohjaa"] else "suojattu",
+                    syyt,
+                )
+            return
+        try:
+            await self._vahti_ohjaa(eid, toimi)
+        except Exception as err:  # noqa: BLE001
+            if uusi:
+                _LOGGER.warning("Vahti %s (%s): %s epäonnistui: %s", nimi, eid, toimi, err)
+            return
+        # Onnistunut komento: seuraava kirjaus sallitaan heti, kun tilanne muuttuu.
+        self._vahti_kirjattu.pop(eid, None)
+        _LOGGER.info("Vahti %s: %s → %s (%s; syyt: %s)", nimi, eid, toimi, paatos["syy"], syyt)
+
+    async def _vahti_ohjaa(self, eid: str, toimi: str) -> None:
+        """turn_on/turn_off entiteetin domainin mukaan (light, switch; termostaatti kuten
+        vaiheissa; muut homeassistant-palvelulla). Oma konteksti: ei käsinmuutos."""
+        verkkotunnus = eid.split(".", 1)[0]
+        if verkkotunnus == "climate":
+            await self._ohjaa(eid, toimi, None)
+            return
+        palvelu = "turn_on" if toimi == "paalle" else "turn_off"
+        await self._kutsu(verkkotunnus if verkkotunnus in ("light", "switch") else "homeassistant", palvelu, eid)
 
     # --- Käsinmuutoksen tunnistus ---
 
