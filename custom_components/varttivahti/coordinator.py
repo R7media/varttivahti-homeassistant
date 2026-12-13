@@ -42,8 +42,13 @@ class TunnusVirhe(VarttivahtiVirhe):
 
 async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str, Any]:
     """Hae tila. Tunnusta ei kirjata lokiin."""
+    return await hae(hass, palvelin, tunnus, POLKU_TILA)
+
+
+async def hae(hass: HomeAssistant, palvelin: str, tunnus: str, polku: str) -> dict[str, Any]:
+    """GET siltatunnuksella (tila, aikataulu). Tunnusta ei kirjata lokiin."""
     istunto = async_get_clientsession(hass)
-    url = palvelin.rstrip("/") + POLKU_TILA
+    url = palvelin.rstrip("/") + polku
     try:
         async with istunto.get(
             url, headers={OTSAKE_TUNNUS: tunnus}, timeout=KYSELY_AIKARAJA_S
@@ -109,6 +114,7 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._varaaja: str | None = entry.options.get(CONF_VARAAJA) or None
         self._varaaja_lukko = asyncio.Lock()
         self._toimintatilat: dict[str, str] = {}
+        self.aikataulu = None  # PaikallinenOhjaus, asetetaan __init__.py:ssä
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:

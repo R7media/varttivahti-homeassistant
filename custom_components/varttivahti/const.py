@@ -25,3 +25,17 @@ KYSELY_AIKARAJA_S = 20
 
 # Palvelimen tila vanhenee: yli tämän ikäistä tietoa ei esitetä ajantasaisena.
 TIETO_VANHENEE = timedelta(minutes=30)
+
+# Paikallinen ohjaus (rajapinta v5.34): Hub laatii aikataulun, Home Assistant suorittaa
+# sen paikallisesti ja jatkaa tallennetulla aikataululla, kun Hub ei vastaa.
+POLKU_AIKATAULU = "/sahko/v1/ha/aikataulu"
+POLKU_ENTITEETIT = "/sahko/v1/ha/entiteetit"
+AIKATAULU_VERSIO = 1
+AIKATAULU_HAKUVALI = timedelta(minutes=15)
+# Entiteettilista lähetetään viiveellä, jotta monta muutosta peräkkäin = yksi lähetys.
+ENTITEETIT_VIIVE_S = 60
+ENTITEETIT_MAX = 300
+# Kuittausjono (Hub ei vastaa): erä enintään 500, jono ja ikä rajattu.
+KUITTAUS_ERA = 500
+KUITTAUS_JONO_MAX = 5000
+KUITTAUS_IKA_MAX = timedelta(days=7)

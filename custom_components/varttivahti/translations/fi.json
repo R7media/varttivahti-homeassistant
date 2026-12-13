@@ -55,6 +55,9 @@
       },
       "alylataus_tila": {
         "name": "Älylatauksen tila"
+      },
+      "aikataulu": {
+        "name": "Aikataulu"
       }
     },
     "binary_sensor": {

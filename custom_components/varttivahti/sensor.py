@@ -6,6 +6,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -104,6 +105,34 @@ class AlylatausSensori(_Pohja, SensorEntity):
         return {"syy": data.get("syy"), "kuiva_ajo": True}
 
 
+class AikatauluSensori(SensorEntity):
+    """Paikallisen ohjauksen tila (diagnostiikka). Ei koordinaattorin varassa: näkyy myös
+    Hubin katkon aikana. Tila = aikataulun voimassaolon loppu; vanha aikataulu näkyy
+    menneenä aikana ja `varatila_kaytossa`-attribuuttina, ei ajantasaisena."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "aikataulu"
+
+    def __init__(self, coordinator: VarttivahtiCoordinator, entry_id: str) -> None:
+        self._ohjaus = coordinator.aikataulu
+        self._attr_unique_id = f"{entry_id}_aikataulu"
+        self._attr_device_info = laite(coordinator, entry_id)
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._ohjaus.kuuntele(self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        return self._ohjaus.voimassa_asti
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return self._ohjaus.attribuutit()
+
+
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
     c: VarttivahtiCoordinator = hass.data[DOMAIN][entry.entry_id]
     id_ = entry.entry_id
@@ -113,5 +142,6 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             HintaSensori(c, id_, "ennuste_porssihinta", "ennuste_hinta", True),
             SeuraavaHalpaSensori(c, id_, "seuraava_halpa_jakso"),
             AlylatausSensori(c, id_, "alylataus_tila"),
+            AikatauluSensori(c, id_),
         ]
     )

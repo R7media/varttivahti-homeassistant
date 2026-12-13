@@ -55,6 +55,9 @@
       },
       "alylataus_tila": {
         "name": "Smart charging status"
+      },
+      "aikataulu": {
+        "name": "Schedule"
       }
     },
     "binary_sensor": {
