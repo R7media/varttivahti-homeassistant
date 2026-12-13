@@ -1,6 +1,7 @@
 """Hakee Varttivahdin tilan palvelimelta. Hintalogiikka on vain palvelimella."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,14 +16,18 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_PALVELIN,
     CONF_TUNNUS,
+    CONF_VARAAJA,
     DOMAIN,
     KYSELY_AIKARAJA_S,
     OTSAKE_TUNNUS,
     PAIVITYSVALI,
+    POLKU_KUITTAUS,
+    POLKU_LUKEMA,
     POLKU_TILA,
     RAJAPINTA_VERSIO,
     TIETO_VANHENEE,
 )
+from .varaaja import kasittele_komennot, lue_tila, muista_toimintatila
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +62,28 @@ async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str,
     return data
 
 
+async def laheta(
+    hass: HomeAssistant, palvelin: str, tunnus: str, polku: str, runko: dict[str, Any]
+) -> dict[str, Any]:
+    """POST siltatunnuksella (kuittaus, lukema). Tunnusta ei kirjata lokiin."""
+    istunto = async_get_clientsession(hass)
+    url = palvelin.rstrip("/") + polku
+    try:
+        async with istunto.post(
+            url, json=runko, headers={OTSAKE_TUNNUS: tunnus}, timeout=KYSELY_AIKARAJA_S
+        ) as vastaus:
+            if vastaus.status in (401, 403):
+                raise TunnusVirhe("Siltatunnus ei kelpaa")
+            if vastaus.status != 200:
+                raise VarttivahtiVirhe(f"Palvelin vastasi {vastaus.status}")
+            data = await vastaus.json()
+    except (ClientError, TimeoutError) as err:
+        raise VarttivahtiVirhe("Yhteys palvelimeen epäonnistui") from err
+    except ValueError as err:
+        raise VarttivahtiVirhe("Vastaus ei ole JSON") from err
+    return data if isinstance(data, dict) else {}
+
+
 def _aika(arvo: Any) -> datetime | None:
     if not isinstance(arvo, str):
         return None
@@ -79,14 +106,62 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._palvelin = entry.data[CONF_PALVELIN]
         self._tunnus = entry.data[CONF_TUNNUS]
+        self._varaaja: str | None = entry.options.get(CONF_VARAAJA) or None
+        self._varaaja_lukko = asyncio.Lock()
+        self._toimintatilat: dict[str, str] = {}
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await hae_tila(self.hass, self._palvelin, self._tunnus)
+            data = await hae_tila(self.hass, self._palvelin, self._tunnus)
         except TunnusVirhe as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except VarttivahtiVirhe as err:
             raise UpdateFailed(str(err)) from err
+        komennot = data.get("komennot")
+        if self._varaaja or (isinstance(komennot, list) and komennot):
+            # Taustalla: komennon odotus ei viivästytä antureita. Lukko pitää järjestyksen.
+            self.config_entry.async_create_background_task(
+                self.hass, self._varaaja_kierros(komennot), f"{DOMAIN}_varaaja"
+            )
+        return data
+
+    # --- Varaaja: komennot, kuittaus ja lukema (rajapinta v5.26) ---
+
+    async def _varaaja_kierros(self, komennot: Any) -> None:
+        async with self._varaaja_lukko:
+            try:
+                await kasittele_komennot(
+                    self.hass, self._varaaja, komennot, self._kuittaa, self._toimintatilat
+                )
+                await self._laheta_lukema()
+            except Exception:  # noqa: BLE001 – anturit eivät saa kaatua varaajan takia
+                _LOGGER.exception("Varaajan käsittely epäonnistui")
+
+    async def _kuittaa(self, kuittaus: dict[str, Any]) -> None:
+        try:
+            vastaus = await laheta(
+                self.hass, self._palvelin, self._tunnus, POLKU_KUITTAUS, kuittaus
+            )
+        except VarttivahtiVirhe as err:
+            _LOGGER.warning("Varaajakomennon %s kuittaus epäonnistui: %s", kuittaus.get("id"), err)
+            return
+        _LOGGER.info(
+            "Varaajakomento %s kuitattu, Varttivahti: %s", kuittaus.get("id"), vastaus.get("tila")
+        )
+
+    async def _laheta_lukema(self) -> None:
+        """Varaajan nykytila joka kyselyllä (palvelimen raja 20 / min, kysely 1 / min)."""
+        if not self._varaaja:
+            return
+        luettu = lue_tila(self.hass, self._varaaja)
+        if luettu is None:
+            _LOGGER.debug("Varaajan tila ei ole saatavilla, lukemaa ei lähetetä")
+            return
+        muista_toimintatila(self.hass, self._varaaja, self._toimintatilat)
+        try:
+            await laheta(self.hass, self._palvelin, self._tunnus, POLKU_LUKEMA, luettu)
+        except VarttivahtiVirhe as err:
+            _LOGGER.debug("Varaajan lukeman lähetys epäonnistui: %s", err)
 
     # --- Näkymät: palauttavat None, kun tietoa ei saa esittää ajantasaisena ---
 

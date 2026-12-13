@@ -1,8 +1,9 @@
-"""Varttivahti – Home Assistant -integraatio (vaihe 1: vain luku).
+"""Varttivahti – Home Assistant -integraatio.
 
 Yhteys lähtee Home Assistantista HTTPS:llä Varttivahti-palvelimelle. Kotiverkkoon
-ei avata porttia. Integraatio vain näyttää palvelimen tiedot: hintalogiikka on
-palvelimella. Ohjausta ei ole kytketty.
+ei avata porttia. Integraatio näyttää palvelimen tiedot: hintalogiikka on
+palvelimella. Ainoa ohjaus (v0.2): asetuksissa valitun varaajan (water_heater)
+Koti/Poissa-komennot, ks. varaaja.py. Muuta ohjausta ei ole kytketty.
 """
 from __future__ import annotations
 
