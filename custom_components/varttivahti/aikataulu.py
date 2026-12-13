@@ -30,7 +30,7 @@ import logging
 import math
 from collections import Counter, deque
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.const import (
@@ -159,7 +159,54 @@ def _vaihe(raaka: Any, verkkotunnus: str) -> dict[str, Any] | None:
         "toimi": toimi,
         "arvo": arvo,
         "syy": syy if isinstance(syy, str) else None,
+        "ehto": _ehto(raaka.get("ehto")) if toimi == "aseta_c" else None,
     }
+
+
+EHTO_VANHA_MIN = 30
+EHTO_TARKISTUS_S = 300
+
+
+def _ehto(raaka: Any) -> dict[str, Any] | None:
+    """Hub v5.41 (Nikon päätös B, 13.12.2026): huoneanturin ehto aseta_c-vaiheelle.
+    { anturi: sensor.*, kun: 'alle'|'yli', c, vanha_min }. Kelpaamaton ehto ohitetaan:
+    vaihe suoritetaan kuten ilman ehtoa (ehto vain rajoittaa, ei koskaan lisää ohjausta)."""
+    if not isinstance(raaka, dict):
+        return None
+    anturi, kun, c = raaka.get("anturi"), raaka.get("kun"), _luku(raaka.get("c"))
+    if not isinstance(anturi, str) or not anturi.startswith("sensor.") or kun not in ("alle", "yli") or c is None:
+        return None
+    vanha = _luku(raaka.get("vanha_min"))
+    return {"anturi": anturi, "kun": kun, "c": c, "vanha_min": vanha if vanha and vanha > 0 else EHTO_VANHA_MIN}
+
+
+def ehto_tayttyy(hass: HomeAssistant, ehto: dict[str, Any] | None, nyt: datetime) -> bool | None:
+    """True = vaihe suoritetaan, False = ehto ei täyty tuoreella lukemalla (lepotila),
+    None = ei ehtoa tai lukema puuttuu / ei saatavilla / vanha → suoritetaan kuten ilman ehtoa."""
+    if not ehto:
+        return None
+    tila = hass.states.get(ehto["anturi"])
+    if tila is None or tila.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "", None):
+        return None
+    try:
+        arvo = float(tila.state)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(arvo):
+        return None
+    aika = getattr(tila, "last_reported", None) or tila.last_updated
+    if aika is None or (nyt - aika).total_seconds() > ehto["vanha_min"] * 60:
+        return None
+    return arvo < ehto["c"] if ehto["kun"] == "alle" else arvo > ehto["c"]
+
+
+def ehtovaihe(entiteetti: dict[str, Any], vaihe: dict[str, Any]) -> dict[str, Any] | None:
+    """Ehto ei täyty: toimitaan kuin vaihetta ei olisi, eli lepotila (normaali_c). Oma tunniste,
+    jotta palataan vaiheeseen, kun ehto taas täyttyy. Ilman lepotilaa ei kosketa."""
+    lepo = entiteetti.get("lepotila")
+    if not lepo:
+        return None
+    return {"id": f"{LEPO_ETULIITE}ehto:{vaihe['id']}", "toimi": lepo["toimi"], "arvo": lepo["arvo"], "syy": "ehto_ei_tayty", "lepo": True}
 
 
 def _lepotila(raaka: Any, verkkotunnus: str) -> dict[str, Any] | None:
@@ -587,6 +634,9 @@ class PaikallinenOhjaus:
             for v in e["vaiheet"]:
                 hetket.append(_aika(v["alku"]))
                 hetket.append(_aika(v["loppu"]))
+        # Hub v5.41: käynnissä oleva ehdollinen vaihe tarkistetaan 5 min välein (huoneen lämpö muuttuu vaiheen aikana).
+        if any(v.get("ehto") and _aika(v["alku"]) <= nyt < _aika(v["loppu"]) for e in at["entiteetit"] if not e["suojattu"] for v in e["vaiheet"]):
+            hetket.append(nyt + timedelta(seconds=EHTO_TARKISTUS_S))
         tulevat = [h for h in hetket if h is not None and h > nyt]
         if tulevat:
             self._ajastin = async_track_point_in_utc_time(self.hass, self._ajastin_laukesi, min(tulevat))
@@ -621,7 +671,13 @@ class PaikallinenOhjaus:
             for e in at["entiteetit"]:
                 if e["suojattu"]:
                     continue
-                vaihe = aktiivinen_vaihe(e, nyt) or lepovaihe(e, nyt)
+                vaihe = aktiivinen_vaihe(e, nyt)
+                # Hub v5.41: huoneanturin ehto (jo lämmin / mukavuuslattia) arvioidaan paikallisesti.
+                if vaihe is not None and ehto_tayttyy(self.hass, vaihe.get("ehto"), nyt) is False:
+                    vaihe = ehtovaihe(e, vaihe)
+                    if vaihe is None:
+                        continue
+                vaihe = vaihe or lepovaihe(e, nyt)
                 if vaihe is None:
                     continue
                 t = self._tila.get(e["entiteetti"])
