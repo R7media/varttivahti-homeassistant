@@ -157,7 +157,9 @@ def liitetyt_anturit(data: Any) -> list[str] | None:
     if not isinstance(data.get("entiteetit"), list):
         return energia if isinstance(energia_lista, list) else None
     # Hub v5.37: ilman Optimia entiteetit on tyhjä, eikä anturiliitoksia ole → vain energia-anturit.
-    if data.get("optimi") is False:
+    # Hub v5.71: lisäpaketin tukirooli «anturi» (esim. vahdin anturi) avaa anturirivit ilman Optimia.
+    pr = data.get("paketti_roolit")
+    if data.get("optimi") is False and not (isinstance(pr, list) and ROOLI_ANTURI in pr):
         return energia
     anturirivit = [
         r for r in data["entiteetit"]

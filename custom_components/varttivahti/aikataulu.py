@@ -390,10 +390,15 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     if asti is None:
         return None
     optimi = data.get("optimi") is True
+    # Hub v5.70/v5.71: ilman Optimia lisäpaketit avaavat omat roolinsa (puhallin, vahti; tukirooli anturi).
+    pr = data.get("paketti_roolit")
+    paketti_roolit = {x for x in pr if isinstance(x, str)} if isinstance(pr, list) else set()
     entiteetit: list[dict[str, Any]] = []
-    raaka_lista = data.get("entiteetit") if optimi else []
+    raaka_lista = data.get("entiteetit") if (optimi or paketti_roolit) else []
     for raaka in raaka_lista if isinstance(raaka_lista, list) else []:
         if not isinstance(raaka, dict):
+            continue
+        if not optimi and raaka.get("rooli") not in paketti_roolit:
             continue
         eid = raaka.get("entiteetti")
         if not isinstance(eid, str) or eid.split(".", 1)[0] not in OHJATTAVAT or "." not in eid:
