@@ -56,7 +56,13 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - **Käsinmuutos voittaa:** jos muutat laitetta itse (sovellus, kytkin, automaatio), Varttivahti ei palauta sitä ennen aikataulun seuraavaa vaihetta tai lepotilan alkua. Muutos kirjataan lokiin.
 - **Kuiva-ajo ja hätäkatkaisin** tulevat aikataulun mukana: kuiva-ajossa integraatio vain kirjaa, mitä tekisi, ja kun komennot on kytketty pois, mitään ei suoriteta.
 - **Kuittaus:** jokaisen vaiheen jälkeen integraatio lukee laitteen todellisen tilan (odottaa enintään 15 s) ja kuittaa sen Varttivahtiin. Pyydettyä arvoa ei kopioida; tuntematon tila lähetetään tyhjänä. Katkon aikana kuittaukset odottavat jonossa ja lähtevät, kun yhteys palaa.
-- Diagnostiikka-anturi **Aikataulu** (laitteella Varttivahti tai paikkasi nimi): aikataulu voimassa asti, attribuutit `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
+- Diagnostiikka-anturi **Aikataulu** (laitteella Varttivahti tai paikkasi nimi): aikataulu voimassa asti, attribuutit `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `liitetyt_anturit`, `tunnus_kumottu`.
+
+### Anturit (0.4)
+
+- Integraatio ilmoittaa Varttivahdille ohjattavien laitteiden lisäksi lämpö- ja kosteusanturit (`sensor`, laiteluokka `temperature`/`humidity`) sekä läsnäolo- ja liiketunnistimet (`binary_sensor`, `occupancy`/`motion`/`presence`). Muita antureita ei ilmoiteta. Ohjattavat ensin, yhteensä enintään 300.
+- Jokaiselle entiteetille lähetetään mahdollisuuksien mukaan **laitetunniste** (`laite_tunniste`: laitteen MAC-osoite tai Home Assistantin laitetunniste). Sen avulla Varttivahti tunnistaa saman laitteen eri entiteetit ja piilottaa päällekkäiset rivit, esim. Shellyn releen ja sen mittausanturit.
+- Kun liität anturin sovelluksessa huoneeseen (rooli *anturi*), sen lukema lähetetään Varttivahtiin: muuttunut arvo noin minuutin välein, muuten vähintään 10 minuutin välein. Arvo lähetetään sellaisenaan (myös *ei saatavilla*); °F-antureita ei muunneta eikä lähetetä. Liittämättömiä antureita ei lähetetä (Varttivahti kertoo ne, ja integraatio pitää niistä tunnin tauon).
 
 ## English
 
@@ -102,7 +108,13 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 - **A manual change wins:** if you change a device yourself (app, switch, automation), Varttivahti does not override it until the next step of the schedule or the start of the rest state. The change is logged.
 - **Dry run and kill switch** come with the schedule: in dry run the integration only logs what it would do, and when commands are disabled nothing is executed.
 - **Acknowledgement:** after each step the integration re-reads the device's actual state (waiting up to 15 s) and acknowledges it to Varttivahti. Requested values are never copied; an unknown state is sent empty. During an outage acknowledgements are queued and sent when the connection returns.
-- Diagnostic sensor **Schedule** (on the Varttivahti device or your location name): schedule valid until; attributes `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `tunnus_kumottu`.
+- Diagnostic sensor **Schedule** (on the Varttivahti device or your location name): schedule valid until; attributes `laadittu`, `entiteetteja`, `varatila_kaytossa`, `viimeisin_haku`, `kuittauksia_jonossa`, `aikataulu_versio`, `liitetyt_anturit`, `tunnus_kumottu`.
+
+### Sensors (0.4)
+
+- Besides controllable devices, the integration reports temperature and humidity sensors (`sensor`, device class `temperature`/`humidity`) and occupancy/motion/presence sensors (`binary_sensor`) to Varttivahti. Other sensors are not reported. Controllable devices first, at most 300 in total.
+- Where available, each entity carries a **device identifier** (`laite_tunniste`: the device's MAC address or Home Assistant device identifier). It lets Varttivahti recognise entities of the same device and hide duplicate rows, e.g. a Shelly relay and its measurement sensors.
+- Once you link a sensor to a room in the app (role *anturi*), its reading is sent to Varttivahti: changed values about once a minute, otherwise at least every 10 minutes. Values are sent as-is (including *unavailable*); °F sensors are neither converted nor sent. Unlinked sensors are not sent (Varttivahti reports them and the integration pauses them for an hour).
 
 ## Licence
 
