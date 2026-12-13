@@ -8,19 +8,27 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFl
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .const import CONF_ENTITEETIT, CONF_PALVELIN, CONF_TUNNUS, DOMAIN, OLETUS_PALVELIN
+from .const import (
+    CONF_ENTITEETIT,
+    CONF_PALVELIN,
+    CONF_TUNNUS,
+    CONF_VARAAJA,
+    DOMAIN,
+    OLETUS_PALVELIN,
+)
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae_tila
 
 
-def _skeema(palvelin: str = OLETUS_PALVELIN) -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_TUNNUS): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
-            ),
-            vol.Optional(CONF_PALVELIN, default=palvelin): str,
-        }
-    )
+def _skeema(edistynyt: bool, palvelin: str = OLETUS_PALVELIN) -> vol.Schema:
+    """Palvelinosoite näkyy vain edistyneissä asetuksissa (käyttäjän profiili → edistynyt tila)."""
+    kentat: dict = {
+        vol.Required(CONF_TUNNUS): selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        )
+    }
+    if edistynyt:
+        kentat[vol.Optional(CONF_PALVELIN, default=palvelin)] = str
+    return vol.Schema(kentat)
 
 
 class VarttivahtiConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -54,7 +62,7 @@ class VarttivahtiConfigFlow(ConfigFlow, domain=DOMAIN):
                     title=str(paikka.get("nimi") or "Varttivahti"),
                     data={CONF_TUNNUS: tunnus, CONF_PALVELIN: palvelin},
                 )
-        return self.async_show_form(step_id="user", data_schema=_skeema(), errors=virheet)
+        return self.async_show_form(step_id="user", data_schema=_skeema(self.show_advanced_options), errors=virheet)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
@@ -92,23 +100,32 @@ class VarttivahtiConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class VarttivahtiOptionsFlow(OptionsFlow):
-    """Jaettavien entiteettien valinta.
+    """Asetukset: varaajan entiteetti ja jaettavat entiteetit.
 
-    Vaihe 1: valinta tallennetaan, mutta mitään ei lähetetä palvelimelle.
-    Lähetys lisätään vasta, kun palvelinpuoli on valmis ja siitä on päätetty.
+    Varaaja (water_heater): Varttivahti ohjaa sitä Koti/Poissa-tilan mukaan vain, kun
+    käyttäjä on kytkenyt sovelluksessa «Varaaja seuraa Koti/Poissa-tilaa». Ilman valintaa
+    komentoja ei suoriteta. Tyhjennetty valinta poistaa varaajan.
+
+    Jaettavat entiteetit: valinta tallennetaan, mutta niitä ei lähetetä palvelimelle.
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data=user_input)
+        nykyiset = self.config_entry.options
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
+                    # suggested_value (ei default): valinnan voi myös tyhjentää.
+                    vol.Optional(
+                        CONF_VARAAJA,
+                        description={"suggested_value": nykyiset.get(CONF_VARAAJA)},
+                    ): selector.EntitySelector(selector.EntitySelectorConfig(domain="water_heater")),
                     vol.Optional(
                         CONF_ENTITEETIT,
-                        default=self.config_entry.options.get(CONF_ENTITEETIT, []),
-                    ): selector.EntitySelector(selector.EntitySelectorConfig(multiple=True))
+                        default=nykyiset.get(CONF_ENTITEETIT, []),
+                    ): selector.EntitySelector(selector.EntitySelectorConfig(multiple=True)),
                 }
             ),
         )

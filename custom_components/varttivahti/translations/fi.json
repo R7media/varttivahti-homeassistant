@@ -6,7 +6,7 @@
         "description": "Syötä siltatunnus Varttivahti-sovelluksesta (Oma → Home Assistant → Luo siltatunnus). Tunnus kuuluu yhdelle paikalle, ja sen voi kumota sovelluksessa milloin tahansa.",
         "data": {
           "tunnus": "Siltatunnus",
-          "palvelin": "Palvelin (vain jos et käytä oletusta)"
+          "palvelin": "Palvelin (edistynyt, vain jos et käytä oletusta)"
         }
       },
       "reauth_confirm": {
@@ -30,10 +30,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Jaettavat entiteetit",
-        "description": "Valitse entiteetit, jotka saat jakaa Varttivahdille. Vaihe 1: valinta tallennetaan, mutta mitään ei lähetetä.",
+        "title": "Asetukset",
+        "description": "Varaaja: Varttivahti voi kytkeä sen pois Poissa-tilan ajaksi ja lämmittää sen (vähintään 60 °C) ennen paluutasi, minkä jälkeen oma asetuksesi palautetaan. Näin tapahtuu vain, kun olet kytkenyt Varttivahti-sovelluksessa päälle «Varaaja seuraa Koti/Poissa-tilaa». Ilman valintaa komentoja ei suoriteta. Jaettavat entiteetit: valinta tallennetaan, mutta mitään ei lähetetä.",
         "data": {
+          "varaaja": "Varaaja (water_heater-entiteetti, esim. Midea)",
           "entiteetit": "Jaettavat entiteetit"
+        },
+        "data_description": {
+          "varaaja": "Tyhjennä kenttä, niin ohjaus loppuu. Varaajan tila (päällä/pois, tavoite ja veden lämpö) lähetetään Varttivahtiin kerran minuutissa, kun entiteetti on valittu."
         }
       }
     }

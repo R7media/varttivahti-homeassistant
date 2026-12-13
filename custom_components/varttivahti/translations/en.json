@@ -6,7 +6,7 @@
         "description": "Enter the bridge token from the Varttivahti app (Me → Home Assistant → Create bridge token). A token belongs to one location and can be revoked in the app at any time.",
         "data": {
           "tunnus": "Bridge token",
-          "palvelin": "Server (only if you do not use the default)"
+          "palvelin": "Server (advanced, only if you do not use the default)"
         }
       },
       "reauth_confirm": {
@@ -30,10 +30,14 @@
   "options": {
     "step": {
       "init": {
-        "title": "Shared entities",
-        "description": "Choose the entities you allow to be shared with Varttivahti. Phase 1: the selection is stored, but nothing is sent.",
+        "title": "Settings",
+        "description": "Water heater: Varttivahti can switch it off while you are Away and heat it (at least 60 °C) before you return, then restore your own setting. This happens only when you have enabled «Water heater follows Home/Away» in the Varttivahti app. Without a selection, no commands are executed. Shared entities: the selection is stored, but nothing is sent.",
         "data": {
+          "varaaja": "Water heater (water_heater entity, e.g. Midea)",
           "entiteetit": "Shared entities"
+        },
+        "data_description": {
+          "varaaja": "Clear the field to stop control. The water heater state (on/off, target and water temperature) is sent to Varttivahti once a minute while an entity is selected."
         }
       }
     }

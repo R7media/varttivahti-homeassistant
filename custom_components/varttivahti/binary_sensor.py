@@ -24,7 +24,13 @@ class TotuusSensori(_Pohja, BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         # Vaihe 1: suositus on vain tieto. Mitään laitetta ei ohjata.
-        return {"kuiva_ajo": True} if self._avain == "nosta_varaajaa" else {}
+        if self._avain != "nosta_varaajaa":
+            return {}
+        attr: dict = {"kuiva_ajo": True}
+        syy = self.coordinator.nosta_syy()
+        if syy:
+            attr["syy"] = syy
+        return attr
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:
