@@ -56,3 +56,10 @@ LUKEMAT_VARA = 6
 # Vahdit (rajapinta v5.57): esim. pakkasvahti ohjaa laitetta paikallisesti HA-anturin
 # lukeman mukaan. Arvio anturin tilamuutoksesta ja varmistuksena tällä välillä.
 VAHTI_TARKISTUS = timedelta(seconds=60)
+
+# Tilaraportti (rajapinta v5.73): ohjattavien laitteiden tila (päällä/pois) Hubiin samalla
+# siltatunnuksella kuin lukemat; muuttuneet noin minuutin välein, kaikki vähintään 10 min välein.
+POLKU_TILAT = "/sahko/v1/ha/tilat"
+TILAT_VALI = timedelta(seconds=60)
+TILAT_KAIKKI_VALI = timedelta(minutes=10)
+TILAT_ERA = 200
