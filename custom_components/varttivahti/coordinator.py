@@ -24,6 +24,8 @@ from .const import (
     KYSELY_AIKARAJA_S,
     OTSAKE_TUNNUS,
     PAIVITYSVALI,
+    PITKA_KYSELY_AIKARAJA_S,
+    PITKA_KYSELY_MAX_S,
     POLKU_KUITTAUS,
     POLKU_LUKEMA,
     POLKU_TILA,
@@ -79,14 +81,33 @@ async def hae_tila(hass: HomeAssistant, palvelin: str, tunnus: str) -> dict[str,
     return await hae(hass, palvelin, tunnus, POLKU_TILA)
 
 
-async def hae(hass: HomeAssistant, palvelin: str, tunnus: str, polku: str) -> dict[str, Any]:
+async def hae_tila_odottaen(
+    hass: HomeAssistant, palvelin: str, tunnus: str, versio: str
+) -> dict[str, Any]:
+    """Hub v5.76 pitkä kysely: Hub vastaa heti, kun aikataulun versio poikkeaa annetusta,
+    tai viimeistään PITKA_KYSELY_MAX_S sekunnin kuluttua. Tunnusta ei kirjata lokiin."""
+    return await hae(
+        hass, palvelin, tunnus, POLKU_TILA,
+        parametrit={"odota": versio, "max_s": str(PITKA_KYSELY_MAX_S)},
+        aikaraja_s=PITKA_KYSELY_AIKARAJA_S,
+    )
+
+
+async def hae(
+    hass: HomeAssistant,
+    palvelin: str,
+    tunnus: str,
+    polku: str,
+    parametrit: dict[str, str] | None = None,
+    aikaraja_s: float = KYSELY_AIKARAJA_S,
+) -> dict[str, Any]:
     """GET siltatunnuksella (tila, aikataulu). Tunnusta ei kirjata lokiin."""
     _kirjaa_kutsu(tunnus)
     istunto = async_get_clientsession(hass)
     url = palvelin.rstrip("/") + polku
     try:
         async with istunto.get(
-            url, headers={OTSAKE_TUNNUS: tunnus}, timeout=KYSELY_AIKARAJA_S
+            url, params=parametrit, headers={OTSAKE_TUNNUS: tunnus}, timeout=aikaraja_s
         ) as vastaus:
             if vastaus.status in (401, 403):
                 raise TunnusVirhe("Siltatunnus ei kelpaa", vastaus.status)
