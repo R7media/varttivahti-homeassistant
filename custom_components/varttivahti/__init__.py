@@ -44,7 +44,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         versio=lambda: ohjaus.tunnettu_versio,
         muuttui=ohjaus.tila_versio,
         vastasi=coordinator.pitka_kysely_vastasi,
+        virhe=coordinator.kirjaa_virhe,
     )
+    coordinator.kuuntelija = kuuntelija
     entry.async_on_unload(kuuntelija.pysayta)
     entry.async_create_background_task(hass, kuuntelija.aja(), f"{DOMAIN}_pitka_kysely")
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

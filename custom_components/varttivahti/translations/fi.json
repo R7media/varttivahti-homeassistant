@@ -58,6 +58,9 @@
       },
       "aikataulu": {
         "name": "Aikataulu"
+      },
+      "ohjaus": {
+        "name": "Ohjaus"
       }
     },
     "binary_sensor": {
@@ -66,6 +69,9 @@
       },
       "nosta_varaajaa": {
         "name": "Nosta varaajaa (suositus)"
+      },
+      "yhteys": {
+        "name": "Yhteys Varttivahtiin"
       }
     }
   }

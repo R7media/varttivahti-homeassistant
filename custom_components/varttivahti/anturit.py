@@ -23,11 +23,11 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_UNIT_OF_MEASUREMENT
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_UNIT_OF_MEASUREMENT, EVENT_STATE_CHANGED
+from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -35,6 +35,8 @@ from .const import (
     LUKEMAT_ERA,
     LUKEMAT_EI_LIITETTY_TAUKO,
     LUKEMAT_KAIKKI_VALI,
+    LUKEMAT_HETI_VALI_S,
+    LUKEMAT_HETI_VIIVE_S,
     LUKEMAT_VALI,
     LUKEMAT_VARA,
     POLKU_LUKEMAT,
@@ -189,6 +191,16 @@ def lukema(tila: State | None) -> dict[str, Any] | None:
 # --- Lukemien lähetys ---
 
 
+@callback
+def _anturin_arvo_muuttui(data: Any) -> bool:
+    """Tapahtumasuodatin: sensor-entiteetin arvo (ei pelkkä attribuutti) muuttui."""
+    eid = data.get("entity_id")
+    if not isinstance(eid, str) or not eid.startswith("sensor."):
+        return False
+    uusi, vanha = data.get("new_state"), data.get("old_state")
+    return uusi is not None and vanha is not None and uusi.state != vanha.state
+
+
 class AnturiLukemat:
     """Liitettyjen anturien lukemat Hubiin. Omistaja on PaikallinenOhjaus (tunnus, 401)."""
 
@@ -202,15 +214,43 @@ class AnturiLukemat:
         self._tauko: dict[str, datetime] = {}  # ei_liitetty → ei lähetetä ennen tätä
         self._ohitetut_yksikot: set[str] = set()
         self.viimeisin_lahetys: datetime | None = None
+        self._kuuntelu: Callable[[], None] | None = None
+        self._heti: Callable[[], None] | None = None
+        self._heti_viimeksi: float = 0.0
 
     def kaynnista(self) -> None:
         if self._ajastin is None:
             self._ajastin = async_track_time_interval(self.hass, self._vali, LUKEMAT_VALI)
+        if self._kuuntelu is None:
+            # 0.9.2: liitetyn anturin muutos heti (ei minuutin odotusta).
+            self._kuuntelu = self.hass.bus.async_listen(
+                EVENT_STATE_CHANGED, self._muuttui, event_filter=_anturin_arvo_muuttui
+            )
 
     def pysayta(self) -> None:
         if self._ajastin:
             self._ajastin()
             self._ajastin = None
+        if self._kuuntelu:
+            self._kuuntelu()
+            self._kuuntelu = None
+        if self._heti:
+            self._heti()
+            self._heti = None
+
+    @callback
+    def _muuttui(self, event: Event) -> None:
+        """Liitetyn anturin arvo muuttui: lähetys koostetaan pienellä viiveellä ja rajataan väliin."""
+        if self._heti is not None or event.data.get("entity_id") not in set(self.kohteet(dt_util.utcnow())):
+            return
+        odota = max(LUKEMAT_HETI_VIIVE_S, LUKEMAT_HETI_VALI_S - (self.hass.loop.time() - self._heti_viimeksi))
+        self._heti = async_call_later(self.hass, odota, self._heti_laukesi)
+
+    @callback
+    def _heti_laukesi(self, _nyt: datetime) -> None:
+        self._heti = None
+        self._heti_viimeksi = self.hass.loop.time()
+        self._ohjaus._tausta(self.laheta(), "lukemat_heti")
 
     @callback
     def _vali(self, _nyt: datetime) -> None:

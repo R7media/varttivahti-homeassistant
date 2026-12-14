@@ -58,6 +58,9 @@
       },
       "aikataulu": {
         "name": "Schedule"
+      },
+      "ohjaus": {
+        "name": "Control"
       }
     },
     "binary_sensor": {
@@ -66,6 +69,9 @@
       },
       "nosta_varaajaa": {
         "name": "Raise water heater (recommendation)"
+      },
+      "yhteys": {
+        "name": "Connection to Varttivahti"
       }
     }
   }

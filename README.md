@@ -90,6 +90,14 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - **Kanava (Shelly):** monikanavaisen Shellyn (esim. Plus 2PM, Pro 4PM) kytkin- ja valoriveille lisätään entiteettilistaan lähdön numero (`kanava`, 0–7), jotta Varttivahti tunnistaa saman fyysisen lähdön myös Shelly-yhteyden kautta. Numero luetaan vain Shelly-integraation tunnisteesta; jos se ei ole varma, kanavaa ei lähetetä.
 - Diagnostiikka-anturin **Aikataulu** attribuutit `tiloja_raportoitu` (viimeisimmän erän rivit) ja `tilat_viimeksi` (aika).
 
+### Ohjauksen varmistus ja diagnostiikka (0.10)
+
+- **Lokikirja:** jokainen Varttivahdin ohjaustoimi näkyy laitteen Lokikirjassa, esim. «Varttivahti: päälle (käsikomento sovelluksesta)», «pois (ajastus)» tai «päälle – epäonnistui: entiteetti ei ole saatavilla». Myös havaittu käsinmuutos ja laitteen paluu saataville kirjataan.
+- **Anturi «Ohjaus»** (diagnostiikka): attribuutti `laitteet` kertoo jokaisesta ohjattavasta laitteesta, mitä Varttivahti haluaa nyt (`haluttu`, `syy`, `vaihe_loppuu`), laitteen todellisen tilan (`tila`), vastaako se pyyntöä (`vastaa`), onko käsinmuutos voimassa ja viimeisimmän ohjaustoimen. `eivat_vastaa` listaa laitteet, joiden tila poikkeaa pyynnöstä.
+- **Binäärianturi «Yhteys Varttivahtiin»** (diagnostiikka): päällä, kun Varttivahti on vastannut 3 minuutin sisällä. Attribuutit: viimeisin onnistunut yhteys, viimeisin virhe ja onko välitön komentokanava käytössä.
+- **Lataa diagnostiikka:** Asetukset → Laitteet ja palvelut → Varttivahti → ⋮ → Lataa diagnostiikka. Tiedostossa on aikataulu, laitteiden tila ja 100 viimeisintä ohjaustoimea; siltatunnus ja palvelimen osoite on peitetty. Tiedoston voi liittää tukipyyntöön.
+- Liitetyn anturin (esim. kylpyhuoneen kosteus) muutos lähetetään Varttivahtiin noin 3 sekunnissa.
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
@@ -170,3 +178,12 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 ## Licence
 
 MIT
+
+### Control verification and diagnostics (0.10)
+
+- **Logbook:** every control action by Varttivahti appears in the device's logbook (in Finnish), e.g. «päälle (käsikomento sovelluksesta)», including detected manual changes and failures.
+- **Sensor “Control”** (diagnostic): attribute `laitteet` shows for each controlled device what Varttivahti wants now, why, the device's actual state, whether it matches (`vastaa`) and the latest action. `eivat_vastaa` lists mismatches.
+- **Binary sensor “Connection to Varttivahti”** (diagnostic): on when Varttivahti has answered within 3 minutes; attributes show the last success, last error and whether the instant command channel is active.
+- **Download diagnostics:** Settings → Devices & services → Varttivahti → ⋮ → Download diagnostics (token and server address redacted).
+- Linked sensor changes (e.g. bathroom humidity) are sent within about 3 seconds.
+

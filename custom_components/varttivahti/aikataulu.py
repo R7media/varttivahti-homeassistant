@@ -86,6 +86,7 @@ from .anturit import (
     on_anturi,
     shelly_kanava,
 )
+from .diagnostiikka import Ohjausloki
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
 from .tilat import SYY_EHTO, SYY_HILJAA, SYY_KUIVA, TilaRaportti
 from .varaaja import celsiuksiksi, jarjestelman_yksikkoon
@@ -526,6 +527,7 @@ class PaikallinenOhjaus:
         self.tunnus_kumottu = False
         self.aikataulu_versio: str | None = None  # viimeksi haetun aikataulun versio
         self._tila_versio: str | None = None  # tila-kyselyn viimeisin versio
+        self.loki = Ohjausloki(hass)  # 0.10: ohjaustoimet Lokikirjaan ja diagnostiikkaan
         self._versiohaku = False
         self._kaynnissa = False
         self._varatila_tehty: set[str] = set()
@@ -667,6 +669,47 @@ class PaikallinenOhjaus:
             "tiloja_raportoitu": self.tilat.raportoitu,
             "tilat_viimeksi": self.tilat.viimeisin_lahetys.isoformat() if self.tilat.viimeisin_lahetys else None,
         }
+
+    def laitteet(self) -> dict[str, dict[str, Any]]:
+        """0.10: jokainen ohjattava laite: mitä Varttivahti haluaa nyt ja miksi, todellinen tila,
+        vastaako se pyyntöä ja viimeisin ohjaustoimi. Diagnostiikka-anturi «Ohjaus» ja diagnostiikka."""
+        at = self.aikataulu
+        if not at:
+            return {}
+        nyt = dt_util.utcnow()
+        vahdin = vahti_entiteetit(at)
+        tulos: dict[str, dict[str, Any]] = {}
+        for e in at["entiteetit"]:
+            eid = e["entiteetti"]
+            if e.get("rooli") == "anturi":
+                continue
+            tila = self.hass.states.get(eid)
+            t = self._tila.get(eid) or {}
+            rivi: dict[str, Any] = {
+                "rooli": e.get("rooli"),
+                "tila": tila.state if tila else "puuttuu",
+                "suojattu": e["suojattu"],
+            }
+            if eid in vahdin:
+                rivi["ohjaa"] = "vahti"
+                rivi.update({k: v for k, v in (self.vahti_viimeisin.get(eid) or {}).items() if k in ("syy", "komennettu", "tavoite")})
+            else:
+                v = aktiivinen_vaihe(e, nyt)
+                rivi["ohjaa"] = "vaihe" if v else ("lepotila" if lepovaihe(e, nyt) else "ei_vaihetta")
+                if v:
+                    rivi.update({"haluttu": v["toimi"], "syy": v.get("syy"), "vaihe_loppuu": v["loppu"]})
+                    if v.get("arvo") is not None:
+                        rivi["arvo"] = v["arvo"]
+                if t.get("ohitettu"):
+                    rivi["kasinmuutos"] = True
+                odotettu = t.get("odotettu")
+                if odotettu is not None and tila is not None:
+                    rivi["vastaa"] = _vastaa(lue_tila(self.hass, tila), odotettu)
+            viim = self.loki.viimeisin.get(eid)
+            if viim:
+                rivi["viimeisin"] = {k: viim[k] for k in ("aika", "toimi", "syy", "ok", "virhe") if viim.get(k) is not None}
+            tulos[eid] = rivi
+        return tulos
 
     # --- Tallennus ---
 
@@ -913,6 +956,7 @@ class PaikallinenOhjaus:
                     eid, v["toimi"], _arvo_teksti(v, tavoite), _nimi(v), v.get("syy"),
                 )
                 self._tila[eid] = {"vaihe": v["id"], "avain": vaiheen_avain(v), "ohitettu": False, "aika": nyt.isoformat()}
+                self.loki.kirjaa(eid, v["toimi"], "kuiva_ajo", v.get("syy"), ok=None, arvo=tavoite, vaihe=v["id"])
                 if not uudelleen and not lepo:
                     kuittaukset.append(
                         _kuittaus(v["id"], True, lue_tila(self.hass, self.hass.states.get(eid)), nyt, kuiva=True)
@@ -931,6 +975,11 @@ class PaikallinenOhjaus:
             except Exception as err:  # noqa: BLE001 – mikä tahansa palveluvirhe = ok: false
                 ok = False
                 _LOGGER.warning("%s (%s) epäonnistui: %s", _nimi(v).capitalize(), eid, err)
+                self.loki.kirjaa(eid, v["toimi"], "lepotila" if lepo else "vaihe", v.get("syy"), ok=False,
+                                 virhe=str(err), arvo=tavoite, vaihe=v["id"])
+            else:
+                self.loki.kirjaa(eid, v["toimi"], "lepotila" if lepo else "vaihe", v.get("syy") or ("lepotila" if lepo else None),
+                                 arvo=tavoite, vaihe=v["id"])
             if lepo:
                 continue  # lepotilaa ei kuitata (ei vaihetunnusta), vain kirjataan
             odotettavat.append((eid, v, ok, odotettu, uudelleen))
@@ -1069,8 +1118,10 @@ class PaikallinenOhjaus:
             try:
                 await self._ohjaa(eid, "aseta_c", tavoite)
                 _LOGGER.info("Varatila: %s → %.1f °C (käyttäjän normaali)", eid, tavoite)
+                self.loki.kirjaa(eid, "aseta_c", "varatila", "varatila", arvo=tavoite)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Varatila: %s epäonnistui: %s", eid, err)
+                self.loki.kirjaa(eid, "aseta_c", "varatila", "varatila", ok=False, virhe=str(err), arvo=tavoite)
 
     # --- Kumottu tunnus (401) ---
 
@@ -1238,6 +1289,7 @@ class PaikallinenOhjaus:
         except Exception as err:  # noqa: BLE001
             if uusi:
                 _LOGGER.warning("Vahti %s (%s): %s epäonnistui: %s", nimi, eid, toimi, err)
+                self.loki.kirjaa(eid, toimi, "vahti", "vahti", ok=False, virhe=str(err))
             return
         # Onnistunut komento: seuraava kirjaus sallitaan heti, kun tilanne muuttuu.
         self._vahti_kirjattu.pop(eid, None)
@@ -1245,6 +1297,7 @@ class PaikallinenOhjaus:
             "syy": SYY_HILJAA if paatos.get("hiljaa") else SYY_EHTO, "komennettu": True, "tavoite": toimi == "paalle",
         }
         _LOGGER.info("Vahti %s: %s → %s (%s; syyt: %s)", nimi, eid, toimi, paatos["syy"], syyt)
+        self.loki.kirjaa(eid, toimi, "vahti", "vahti")
 
     async def _vahti_ohjaa(self, eid: str, toimi: str) -> None:
         """turn_on/turn_off entiteetin domainin mukaan (light, switch; termostaatti kuten
@@ -1280,6 +1333,7 @@ class PaikallinenOhjaus:
             # koska komento ei mennyt perille, kun laite ei ollut saatavilla.
             if not _vastaa(lue_tila(self.hass, uusi), t["odotettu"]):
                 _LOGGER.info("%s palasi saataville; voimassa oleva vaihe sovelletaan uudelleen", eid)
+                self.loki.kirjaa(eid, "palasi", "palasi", vaihe=t.get("vaihe"))
                 self._tila.pop(eid, None)
                 self._tausta(self._kasittele_ja_kuittaa(), "laite_palasi")
             return
@@ -1295,6 +1349,7 @@ class PaikallinenOhjaus:
         if _vastaa(luettu, t["odotettu"]):
             return
         t["ohitettu"] = True
+        self.loki.kirjaa(eid, "kasinmuutos", "kasinmuutos", ok=None, vaihe=t.get("vaihe"))
         _LOGGER.info(
             "Käsinmuutos: %s (%s) – ei ohjata ennen seuraavaa vaihetta tai lepotilan rajaa (%s)",
             eid, luettu, t.get("vaihe"),
