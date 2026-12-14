@@ -295,8 +295,16 @@ async def kasittele_komennot(
     muisti: dict[str, str],
     nyt: datetime | None = None,
     aikaraja_s: float = ODOTUS_S,
+    este: Callable[[], str | None] | None = None,
+    rajat: Callable[[], dict[str, Any] | None] | None = None,
 ) -> None:
-    """Käy komennot läpi järjestyksessä ja kuittaa jokaisen käsitellyn."""
+    """Käy komennot läpi järjestyksessä ja kuittaa jokaisen käsitellyn.
+
+    0.11.1 (🔴 katselmointi 14.12.2026): varaajakomennot ohittivat hätäkatkaisimen, kuiva-ajon ja paikalliset rajat.
+    `este()` palauttaa syyn, jos komentoja ei saa suorittaa (hätäkatkaisin, kuiva-ajo, ei aikataulua) → ei suoriteta,
+    kuitataan ok false ja syy. `rajat()` antaa varaajan paikalliset rajat { min, max } (°C): tavoite rajojen ulkopuolella →
+    ei suoriteta (ei pyöristetä hiljaa toiseksi arvoksi). Puuttuva `este` = ei suoriteta (turvallinen suunta).
+    """
     if not isinstance(komennot, list) or not komennot:
         return
     for raaka in komennot:
@@ -319,6 +327,23 @@ async def kasittele_komennot(
         if komento.get("virheellinen"):
             _LOGGER.warning("Varaajakomento %s on virheellinen, ei suoriteta", kid)
             await kuittaa(_kuittaus(kid, False, lue_tila(hass, entity_id)))
+            continue
+        syy_este = este() if este is not None else "ei_tarkistusta"
+        if syy_este:
+            _LOGGER.warning("Varaajakomento %s jätetään suorittamatta: %s", kid, syy_este)
+            k = _kuittaus(kid, False, lue_tila(hass, entity_id))
+            k["syy"] = syy_este
+            await kuittaa(k)
+            continue
+        r = rajat() if rajat is not None else None
+        tav = komento.get("tavoite_c")
+        if r and isinstance(tav, (int, float)) and (
+            (isinstance(r.get("min"), (int, float)) and tav < r["min"]) or (isinstance(r.get("max"), (int, float)) and tav > r["max"])
+        ):
+            _LOGGER.warning("Varaajakomento %s: tavoite %s °C on paikallisten rajojen %s ulkopuolella, ei suoriteta", kid, tav, r)
+            k = _kuittaus(kid, False, lue_tila(hass, entity_id))
+            k["syy"] = "raja"
+            await kuittaa(k)
             continue
 
         _LOGGER.info(

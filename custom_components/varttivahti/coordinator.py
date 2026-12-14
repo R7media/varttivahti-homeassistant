@@ -248,11 +248,42 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 komennot = uudet
             try:
                 await kasittele_komennot(
-                    self.hass, self._varaaja, komennot, self._kuittaa, self._toimintatilat
+                    self.hass, self._varaaja, komennot, self._kuittaa, self._toimintatilat,
+                    este=self._varaaja_este, rajat=self._varaaja_rajat,
                 )
                 await self._laheta_lukema()
             except Exception:  # noqa: BLE001 – anturit eivät saa kaatua varaajan takia
                 _LOGGER.exception("Varaajan käsittely epäonnistui")
+
+    def _varaaja_este(self) -> str | None:
+        """0.11.1: varaajakomento vain, kun voimassa oleva aikataulu sallii komennot (sama hätäkatkaisin ja kuiva-ajo
+        kuin vaiheilla, vahdeilla ja puhaltimilla). Ei aikataulua, kumottu tunnus tai vanhentunut aikataulu → ei suoriteta."""
+        po = self.aikataulu
+        at = getattr(po, "aikataulu", None) if po is not None else None
+        if po is None or not at:
+            return "ei_aikataulua"
+        if getattr(po, "tunnus_kumottu", False):
+            return "tunnus_kumottu"
+        if not at.get("komennot"):
+            return "hatakatkaisin"
+        if at.get("kuiva_ajo"):
+            return "kuiva_ajo"
+        asti = dt_util.parse_datetime(at.get("voimassa_asti") or "")
+        if asti is None or asti <= dt_util.utcnow():
+            return "aikataulu_vanhentunut"
+        return None
+
+    def _varaaja_rajat(self) -> dict[str, Any] | None:
+        """0.11.1: varaajan paikalliset rajat aikataulusta (rajat.min_c / max_c), °C."""
+        po = self.aikataulu
+        at = getattr(po, "aikataulu", None) if po is not None else None
+        if not at or not self._varaaja:
+            return None
+        for e in at.get("entiteetit") or []:
+            if e.get("entiteetti") == self._varaaja and e.get("rajat"):
+                ala, yla = e["rajat"]
+                return {"min": ala, "max": yla}
+        return None
 
     async def _kuittaa(self, kuittaus: dict[str, Any]) -> None:
         try:
