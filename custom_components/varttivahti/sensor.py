@@ -7,6 +7,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
 )
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
@@ -143,5 +144,44 @@ async def async_setup_entry(hass, entry, async_add_entities) -> None:
             SeuraavaHalpaSensori(c, id_, "seuraava_halpa_jakso"),
             AlylatausSensori(c, id_, "alylataus_tila"),
             AikatauluSensori(c, id_),
+            OhjausSensori(c, id_),
         ]
     )
+
+
+class OhjausSensori(SensorEntity):
+    """0.10 (diagnostiikka): ohjattavat laitteet. Tila = laitteiden määrä; attribuutti `laitteet`
+    kertoo jokaisesta, mitä Varttivahti haluaa nyt ja miksi, todellisen tilan ja vastaako se pyyntöä,
+    `viimeiset` kymmenen viimeisintä ohjaustoimea. Sama tieto Lokikirjassa (tapahtuma varttivahti_ohjaus)."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "ohjaus"
+    _attr_icon = "mdi:clipboard-check-outline"
+
+    def __init__(self, coordinator: VarttivahtiCoordinator, entry_id: str) -> None:
+        self._ohjaus = coordinator.aikataulu
+        self._attr_unique_id = f"{entry_id}_ohjaus"
+        self._attr_device_info = laite(coordinator, entry_id)
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(self._ohjaus.kuuntele(self.async_write_ha_state))
+        self.async_on_remove(self.hass.bus.async_listen("varttivahti_ohjaus", self._toimi))
+
+    @callback
+    def _toimi(self, _event) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> int:
+        return len(self._ohjaus.laitteet())
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        laitteet = self._ohjaus.laitteet()
+        return {
+            "laitteet": laitteet,
+            "eivat_vastaa": [e for e, r in laitteet.items() if r.get("vastaa") is False and not r.get("kasinmuutos")],
+            "viimeiset": list(self._ohjaus.loki.historia)[-10:],
+        }

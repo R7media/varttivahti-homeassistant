@@ -173,6 +173,11 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._toimintatilat: dict[str, str] = {}
         # 0.9.1: sama komento voi tulla sekä minuuttikyselyssä että pitkässä kyselyssä ennen kuittausta.
         self._kasitellyt: deque[str] = deque(maxlen=200)
+        # 0.10: yhteyden todennus (binäärianturi «Yhteys Varttivahtiin» ja diagnostiikka)
+        self.viimeisin_onnistunut: datetime | None = None
+        self.viimeisin_virhe: str | None = None
+        self.viimeisin_virhe_aika: datetime | None = None
+        self.kuuntelija = None  # Kuuntelija, asetetaan __init__.py:ssä
         self.aikataulu = None  # PaikallinenOhjaus, asetetaan __init__.py:ssä
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -184,7 +189,9 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.aikataulu.tunnus_kumottu_taustalla()
             raise ConfigEntryAuthFailed(str(err)) from err
         except VarttivahtiVirhe as err:
+            self.kirjaa_virhe(str(err))
             raise UpdateFailed(str(err)) from err
+        self.viimeisin_onnistunut = dt_util.utcnow()
         self._kasittele(data, varaajan_lukema=True)
         return data
 
@@ -206,10 +213,28 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Varaajan lukema lähetetään vain minuuttikyselyssä (raja 20 / min)."""
         if not isinstance(data, dict):
             return
+        self.viimeisin_onnistunut = dt_util.utcnow()
         self._kasittele(data, varaajan_lukema=False)
         # Ei async_set_updated_data: se siirtäisi minuuttikyselyä joka kerta, ja varaajan lukema jäisi lähtemättä.
         self.data = data
         self.async_update_listeners()
+
+    def kirjaa_virhe(self, virhe: str) -> None:
+        self.viimeisin_virhe = virhe
+        self.viimeisin_virhe_aika = dt_util.utcnow()
+
+    def yhteys_tila(self) -> dict[str, Any]:
+        """0.10: yhteys Varttivahtiin. `ok` = onnistunut vastaus viimeisen 3 minuutin aikana."""
+        nyt = dt_util.utcnow()
+        k = self.kuuntelija
+        return {
+            "ok": self.viimeisin_onnistunut is not None and nyt - self.viimeisin_onnistunut < timedelta(minutes=3),
+            "viimeisin_onnistunut": self.viimeisin_onnistunut.isoformat() if self.viimeisin_onnistunut else None,
+            "viimeisin_virhe": self.viimeisin_virhe,
+            "viimeisin_virhe_aika": self.viimeisin_virhe_aika.isoformat() if self.viimeisin_virhe_aika else None,
+            "pitka_kysely": bool(k and k.kaynnissa and k.kyselyja > 0),
+            "komennot_heti": bool(k and k.kaynnissa and k.kyselyja > 0),
+        }
 
     # --- Varaaja: komennot, kuittaus ja lukema (rajapinta v5.26) ---
 

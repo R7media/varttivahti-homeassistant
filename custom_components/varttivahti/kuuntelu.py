@@ -46,6 +46,7 @@ class Kuuntelija:
         versio: Callable[[], str | None],
         muuttui: Callable[[Any], None],
         vastasi: Callable[[Any], None] | None = None,
+        virhe: Callable[[str], None] | None = None,
         nuku: Callable[[float], Awaitable[None]] = asyncio.sleep,
         kello: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -54,6 +55,7 @@ class Kuuntelija:
         self._versio = versio
         self._muuttui = muuttui
         self._vastasi = vastasi
+        self._virhe = virhe
         self._nuku = nuku
         self._kello = kello
         self.kyselyja = 0
@@ -76,6 +78,8 @@ class Kuuntelija:
             self.kaynnissa = False
             return 0
         except VarttivahtiVirhe as err:
+            if self._virhe is not None:
+                self._virhe(f"pitkä kysely: {err}")
             tauko = PITKA_KYSELY_RAJATAUKO_S if err.status == 429 else PITKA_KYSELY_VIRHETAUKO_S
             _LOGGER.debug("Pitkä kysely epäonnistui (%s); uusi yritys %s s päästä", err, tauko)
             return tauko
