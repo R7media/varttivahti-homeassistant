@@ -59,6 +59,10 @@ LUKEMAT_VALI = timedelta(seconds=60)        # muuttuneet noin minuutin välein
 LUKEMAT_KAIKKI_VALI = timedelta(minutes=10)  # jokainen liitetty vähintään 10 min välein
 LUKEMAT_ERA = 200
 LUKEMAT_EI_LIITETTY_TAUKO = timedelta(hours=1)
+# 0.9.2: liitetyn anturin muutos lähetetään heti (kooste LUKEMAT_HETI_VIIVE_S, väli vähintään
+# LUKEMAT_HETI_VALI_S), jotta esim. kylpyhuoneen kosteus käynnistää puhaltimen suihkun alussa.
+LUKEMAT_HETI_VIIVE_S = 3.0
+LUKEMAT_HETI_VALI_S = 10.0
 # Hubin yhteinen raja 20 kutsua / min / tunnus. Lukemat lähetetään vain, jos
 # viimeisen minuutin kutsuja on alle KUTSURAJA_MIN - LUKEMAT_VARA (tila, aikataulu,
 # kuittaukset ja varaajan lukema menevät edelle).
