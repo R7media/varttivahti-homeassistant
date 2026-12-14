@@ -37,6 +37,7 @@ Midea-varaaja (tai muu `water_heater`-entiteetti) voi seurata Varttivahdin Koti/
 1. Kytke Varttivahti-sovelluksessa päälle **«Varaaja seuraa Koti/Poissa-tilaa»** (oletus pois).
 2. Home Assistant → Varttivahti → *Määritä* → valitse **Varaaja**. Ilman valintaa komentoja ei suoriteta. Tyhjennä kenttä, niin ohjaus loppuu.
 
+- 0.9: laite, joka palaa «ei saatavilla» -tilasta (esim. Zigbee-verkko takaisin), saa voimassa olevan vaiheen uudelleen; sitä ei tulkita käsinmuutokseksi. Sama vaihe uudella sisällöllä (Sytytä → Sammuta) sovelletaan aina.
 - Integraatio hakee komennot minuutin välein (Varttivahti ei yhdistä kotiverkkoosi). Vanhentunutta komentoa ei suoriteta.
 - Komennon jälkeen integraatio lukee varaajan tilan Home Assistantista uudelleen ja kuittaa sen. Varttivahti merkitsee komennon vahvistetuksi vain, jos varaajan raportoima tila vastaa pyyntöä (päällä/pois ja tavoite ±0,5 °C). Muuten sovellus näyttää «ei vahvistettu» ja syyn.
 - Kun varaaja on valittu, sen tila (päällä/pois, tavoite ja veden lämpö) lähetetään Varttivahtiin kerran minuutissa. Puuttuva lämpö lähetetään tyhjänä, ei nollana.

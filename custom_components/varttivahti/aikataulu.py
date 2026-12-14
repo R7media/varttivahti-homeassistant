@@ -436,6 +436,18 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     }
 
 
+def vaiheen_avain(vaihe: dict[str, Any]) -> str:
+    """0.9: vaiheen sisältö (tunniste, alku, toimi, arvo). Hub voi käyttää samaa tunnistetta uudelle
+    sisällölle (esim. ryhmän käsikomento Sytytä → Sammuta); silloin vaihe sovelletaan uudelleen."""
+    return "|".join(str(vaihe.get(k)) for k in ("id", "alku", "toimi", "arvo"))
+
+
+def sama_vaihe(tila: dict[str, Any] | None, vaihe: dict[str, Any]) -> bool:
+    """Onko tämä vaihe jo sovellettu (tai ohitettu käsinmuutoksen takia). 0.8:n tallenne ilman avainta
+    sovelletaan kerran uudelleen: sen tunnisteella ei voi erottaa saman tunnisteen uutta käsikomentoa."""
+    return bool(tila) and tila.get("avain") == vaiheen_avain(vaihe)
+
+
 def aktiivinen_vaihe(entiteetti: dict[str, Any], nyt: datetime) -> dict[str, Any] | None:
     for vaihe in entiteetti["vaiheet"]:
         if _aika(vaihe["alku"]) <= nyt < _aika(vaihe["loppu"]):
@@ -864,7 +876,7 @@ class PaikallinenOhjaus:
                     continue
                 t = self._tila.get(e["entiteetti"])
                 uudelleen = False
-                if t and t.get("vaihe") == vaihe["id"]:
+                if sama_vaihe(t, vaihe):
                     if not kaynnistys or t.get("ohitettu") or "odotettu" not in t:
                         continue
                     uudelleen = True  # käynnistys: palautetaan vaihe, ei kuitata toista kertaa
@@ -887,7 +899,7 @@ class PaikallinenOhjaus:
                     "Komennot pois päältä: %s → %s%s jätetään suorittamatta (%s)",
                     e["entiteetti"], v["toimi"], _arvo_teksti(v), _nimi(v),
                 )
-                self._tila[e["entiteetti"]] = {"vaihe": v["id"], "ohitettu": False, "aika": nyt.isoformat()}
+                self._tila[e["entiteetti"]] = {"vaihe": v["id"], "avain": vaiheen_avain(v), "ohitettu": False, "aika": nyt.isoformat()}
             return
         kuittaukset: list[dict[str, Any]] = []
         odotettavat: list[tuple[str, dict[str, Any], bool, dict[str, Any], bool]] = []
@@ -900,14 +912,14 @@ class PaikallinenOhjaus:
                     "Kuiva-ajo: %s → %s%s (%s, syy %s) – ei suoriteta",
                     eid, v["toimi"], _arvo_teksti(v, tavoite), _nimi(v), v.get("syy"),
                 )
-                self._tila[eid] = {"vaihe": v["id"], "ohitettu": False, "aika": nyt.isoformat()}
+                self._tila[eid] = {"vaihe": v["id"], "avain": vaiheen_avain(v), "ohitettu": False, "aika": nyt.isoformat()}
                 if not uudelleen and not lepo:
                     kuittaukset.append(
                         _kuittaus(v["id"], True, lue_tila(self.hass, self.hass.states.get(eid)), nyt, kuiva=True)
                     )
                 continue
             odotettu = _odotettu(v["toimi"], tavoite)
-            self._tila[eid] = {"vaihe": v["id"], "ohitettu": False, "odotettu": odotettu, "aika": nyt.isoformat()}
+            self._tila[eid] = {"vaihe": v["id"], "avain": vaiheen_avain(v), "ohitettu": False, "odotettu": odotettu, "aika": nyt.isoformat()}
             ok = True
             try:
                 await self._ohjaa(eid, v["toimi"], tavoite)
@@ -1262,6 +1274,14 @@ class PaikallinenOhjaus:
         if not t or t.get("ohitettu") or "odotettu" not in t or uusi is None:
             return
         if uusi.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        if vanha is None or vanha.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            # 0.9: laite palasi (esim. Zigbee-verkko takaisin). Ei käsinmuutos: vaihe sovelletaan uudelleen,
+            # koska komento ei mennyt perille, kun laite ei ollut saatavilla.
+            if not _vastaa(lue_tila(self.hass, uusi), t["odotettu"]):
+                _LOGGER.info("%s palasi saataville; voimassa oleva vaihe sovelletaan uudelleen", eid)
+                self._tila.pop(eid, None)
+                self._tausta(self._kasittele_ja_kuittaa(), "laite_palasi")
             return
         konteksti = uusi.context
         if konteksti.id in self._omat_joukko or (konteksti.parent_id and konteksti.parent_id in self._omat_joukko):
