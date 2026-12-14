@@ -23,6 +23,18 @@ POLKU_LUKEMA = "/sahko/v1/ha/lukema"
 PAIVITYSVALI = timedelta(seconds=60)
 KYSELY_AIKARAJA_S = 20
 
+# Pitkä kysely (rajapinta v5.76, integraatio 0.9): kun Hub kertoo tila-vastauksessa
+# `odota_tuettu: true`, tila kysytään lisäksi odottaen. Hub vastaa heti, kun aikataulun versio
+# muuttuu (esim. Sytytä-käsikomento), joten komento toteutuu sekunneissa minuutin sijaan.
+PITKA_KYSELY_MAX_S = 25
+PITKA_KYSELY_AIKARAJA_S = 35
+# Hub vastasi nopeasti ilman muutosta (ei odottanut): tauko, ettei kysellä silmukassa.
+PITKA_KYSELY_MIN_KESTO_S = 5
+PITKA_KYSELY_TAUKO_S = 30
+# Verkkovirhe tai 5xx: tauko ennen seuraavaa yritystä; 429: pidempi.
+PITKA_KYSELY_VIRHETAUKO_S = 30
+PITKA_KYSELY_RAJATAUKO_S = 60
+
 # Palvelimen tila vanhenee: yli tämän ikäistä tietoa ei esitetä ajantasaisena.
 TIETO_VANHENEE = timedelta(minutes=30)
 

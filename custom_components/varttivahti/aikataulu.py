@@ -708,6 +708,14 @@ class PaikallinenOhjaus:
         await self.hae_ja_kasittele()
         await self.ilmoita_entiteetit()
 
+    @property
+    def tunnettu_versio(self) -> str | None:
+        """Pitkän kyselyn `odota`-arvo: Hubin viimeksi kertoma versio, muuten haetun aikataulun.
+        Kumotulla tunnuksella tai ennen käynnistystä None (ei kyselyä)."""
+        if self.tunnus_kumottu or not self._kaynnissa:
+            return None
+        return self._tila_versio or self.aikataulu_versio
+
     def tila_versio(self, arvo: Any) -> None:
         """Tila-kyselyn `aikataulu_versio` (Hub v5.34). Muuttunut versio haetaan heti."""
         versio = _versio(arvo)

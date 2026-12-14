@@ -8,6 +8,7 @@ komennot (v0.2, varaaja.py) ja Hubin laatiman aikataulun paikallinen suoritus
 Anturit (v0.4, anturit.py): laite_tunniste, lämpö-/kosteus-/läsnäoloanturit
 entiteettilistassa ja liitettyjen anturien lukemat.
 Laitteiden tila (v0.8, tilat.py): ohjattavien laitteiden päällä/pois Hubiin, Shelly-kanava.
+Pitkä kysely (v0.9, kuuntelu.py): aikataulun muutokset sekunneissa minuutin sijaan.
 """
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from homeassistant.core import HomeAssistant
 
 from .aikataulu import PaikallinenOhjaus
 from .const import CONF_PALVELIN, CONF_TUNNUS, DOMAIN
-from .coordinator import VarttivahtiCoordinator
+from .coordinator import VarttivahtiCoordinator, hae_tila_odottaen
+from .kuuntelu import Kuuntelija
 
 PLATFORMS = ["sensor", "binary_sensor"]
 
@@ -34,6 +36,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_refresh()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     entry.async_on_unload(entry.add_update_listener(_paivita))
+    # v0.9 (Hub v5.76): pitkä kysely, jotta Sytytä/Sammuta toteutuu sekunneissa.
+    palvelin, tunnus = entry.data[CONF_PALVELIN], entry.data[CONF_TUNNUS]
+    kuuntelija = Kuuntelija(
+        hae=lambda versio: hae_tila_odottaen(hass, palvelin, tunnus, versio),
+        tila_data=lambda: coordinator.data,
+        versio=lambda: ohjaus.tunnettu_versio,
+        muuttui=ohjaus.tila_versio,
+    )
+    entry.async_on_unload(kuuntelija.pysayta)
+    entry.async_create_background_task(hass, kuuntelija.aja(), f"{DOMAIN}_pitka_kysely")
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
