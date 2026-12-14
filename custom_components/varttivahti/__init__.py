@@ -9,6 +9,8 @@ Anturit (v0.4, anturit.py): laite_tunniste, lämpö-/kosteus-/läsnäoloanturit
 entiteettilistassa ja liitettyjen anturien lukemat.
 Laitteiden tila (v0.8, tilat.py): ohjattavien laitteiden päällä/pois Hubiin, Shelly-kanava.
 Pitkä kysely (v0.9, kuuntelu.py): aikataulun muutokset sekunneissa minuutin sijaan.
+Ohjauksen varmistus (v0.10, diagnostiikka.py): ohjausloki Lokikirjaan, «Ohjaus»-anturi.
+Puhaltimen paikallinen ohjaus (v0.11, puhallin.py, Hub v5.81): kosteusanturin mukaan HA:ssa.
 """
 from __future__ import annotations
 

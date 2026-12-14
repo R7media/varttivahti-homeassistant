@@ -18,6 +18,9 @@ Aivot Hubissa, kädet kotona. Integraatio
    Komento vain, kun `ohjaa` on true; muuten kirjataan «tekisi». Vahti voittaa vaiheet.
 9) (v0.8, Hub v5.73/v5.60) raportoi ohjattavien laitteiden tilan (`/ha/tilat`, tilat.py) ja
    lisää entiteettilistan Shelly-riveille `kanava`n (saman fyysisen lähdön tunnistus).
+10) (v0.11, Hub v5.81) hakee aikataulun parametrilla `paikallinen=puhallin` ja ohjaa puhaltimen
+   paikallisesti kosteusanturin mukaan (puhallin.py), kun rivillä on kelvollinen `puhallin`-sääntö.
+   Tällaista riviä ei ohjata vaiheilla, lepotilalla eikä varatilalla (kuten vahti).
 
 Turvat:
 - `komennot: false` → ei suoriteta mitään, vain kirjataan. `kuiva_ajo` → ei suoriteta,
@@ -87,6 +90,7 @@ from .anturit import (
     shelly_kanava,
 )
 from .diagnostiikka import Ohjausloki
+from . import puhallin as P
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
 from .tilat import SYY_EHTO, SYY_HILJAA, SYY_KUIVA, TilaRaportti
 from .varaaja import celsiuksiksi, jarjestelman_yksikkoon
@@ -377,6 +381,18 @@ def vahti_entiteetit(at: dict[str, Any] | None) -> set[str]:
     return {e["entiteetti"] for e in at["entiteetit"] if e.get("rooli") == VAHTI_ROOLI or e.get("vahti")}
 
 
+def puhallin_entiteetit(at: dict[str, Any] | None) -> set[str]:
+    """0.11: paikallisesti ohjattavat puhaltimet (kelvollinen `puhallin`-sääntö)."""
+    if not at:
+        return set()
+    return {e["entiteetti"] for e in at["entiteetit"] if e.get("puhallin")}
+
+
+def paikalliset_entiteetit(at: dict[str, Any] | None) -> set[str]:
+    """Vahdit ja paikalliset puhaltimet: näitä ei ohjata vaiheilla, lepotilalla eikä varatilalla."""
+    return vahti_entiteetit(at) | puhallin_entiteetit(at)
+
+
 def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     """Palvelimen aikataulu → normalisoitu muoto, tai None jos se ei kelpaa.
 
@@ -422,6 +438,9 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
                 "vaiheet": vaiheet,
                 # Hub v5.57: vahti (rooli `vahti`, vaiheet tyhjä lista). Muilla rooleilla None.
                 "vahti": _vahti(raaka.get("vahti"), raaka) if raaka.get("rooli") == VAHTI_ROOLI else None,
+                # Hub v5.81: puhaltimen paikallinen sääntö (`ohjaus_tila` paikallinen). None = vaiheet.
+                "puhallin": P.jasenna(raaka.get("puhallin"), raaka) if raaka.get("rooli") == P.PUHALLIN_ROOLI else None,
+                "puhallin_syy": raaka.get("puhallin_syy") if isinstance(raaka.get("puhallin_syy"), str) else None,
             }
         )
     laadittu = _aika(data.get("laadittu"))
@@ -558,6 +577,15 @@ class PaikallinenOhjaus:
         # Tilaraportti (v0.8, Hub v5.73): vahdin viimeisin päätös, joka johti toimeen:
         # entiteetti → {syy: ehto|hiljaa|kuiva, komennettu, tavoite (päällä?)}.
         self.vahti_viimeisin: dict[str, dict[str, Any]] = {}
+        # Puhaltimet (v0.11, Hub v5.81): paikallinen kosteusohjaus. Vain muistissa.
+        self._puhaltimet_edellinen: list[tuple[str, dict[str, Any]]] | None = None
+        self._puhallin_historia: dict[str, deque[tuple[datetime, float]]] = {}  # anturi → lukemat
+        self._puhallin_kaynnistetty: dict[str, datetime] = {}  # oma käynnistyshetki
+        self._puhallin_tauko: dict[str, datetime] = {}  # max_kaynti-tauko tähän asti
+        self._puhallin_komento: dict[str, bool] = {}  # oman viimeisimmän komennon tavoite (päällä?)
+        self._puhallin_kirjattu: dict[str, Any] = {}
+        # entiteetti → {haluttu, syy, lukema, komennettu, tavoite}; tilaraportti ja «Ohjaus»-anturi.
+        self.puhallin_viimeisin: dict[str, dict[str, Any]] = {}
         self.tilat = TilaRaportti(self)
 
     @property
@@ -665,6 +693,8 @@ class PaikallinenOhjaus:
             # v0.7: käytössä olevat vahdit ja niistä ne, jotka vain kirjaavat (kuiva-ajo / ei ohjaa)
             "vahteja": len(vahdit),
             "vahdit_kuiva": sum(1 for _, v in vahdit if not self._vahti_komentaa(v)),
+            # v0.11: paikallisesti ohjatut puhaltimet
+            "puhaltimia": len(self.puhaltimet()),
             # v0.8: tilaraportti (viimeisimmän erän rivimäärä ja aika)
             "tiloja_raportoitu": self.tilat.raportoitu,
             "tilat_viimeksi": self.tilat.viimeisin_lahetys.isoformat() if self.tilat.viimeisin_lahetys else None,
@@ -678,6 +708,7 @@ class PaikallinenOhjaus:
             return {}
         nyt = dt_util.utcnow()
         vahdin = vahti_entiteetit(at)
+        puhaltimet = puhallin_entiteetit(at)
         tulos: dict[str, dict[str, Any]] = {}
         for e in at["entiteetit"]:
             eid = e["entiteetti"]
@@ -690,7 +721,11 @@ class PaikallinenOhjaus:
                 "tila": tila.state if tila else "puuttuu",
                 "suojattu": e["suojattu"],
             }
-            if eid in vahdin:
+            if eid in puhaltimet:
+                rivi["ohjaa"] = "puhallin"
+                rivi.update({k: v for k, v in (self.puhallin_viimeisin.get(eid) or {}).items()
+                             if k in ("haluttu", "syy", "lukema", "komennettu")})
+            elif eid in vahdin:
                 rivi["ohjaa"] = "vahti"
                 rivi.update({k: v for k, v in (self.vahti_viimeisin.get(eid) or {}).items() if k in ("syy", "komennettu", "tavoite")})
             else:
@@ -796,7 +831,8 @@ class PaikallinenOhjaus:
             return
         versio = self._tila_versio  # versio, jota tämä haku vastaa (kilpatilanne: ei uudempaa)
         try:
-            data = await hae(self.hass, self._palvelin, self._tunnus, POLKU_AIKATAULU)
+            # Hub v5.81: puhaltimen sääntö paikalliseen ohjaukseen vaiheiden sijaan.
+            data = await hae(self.hass, self._palvelin, self._tunnus, POLKU_AIKATAULU, parametrit=dict(P.PARAMETRIT))
         except TunnusVirhe as err:
             if err.kumottu:
                 await self.kumoa_tunnus("aikataulu")
@@ -864,8 +900,9 @@ class PaikallinenOhjaus:
         if at is None or self._pysaytetty:
             return
         hetket = [_aika(at["voimassa_asti"])]
+        paikalliset = paikalliset_entiteetit(at)
         for e in at["entiteetit"]:
-            if e["suojattu"]:
+            if e["suojattu"] or e["entiteetti"] in paikalliset:
                 continue
             for v in e["vaiheet"]:
                 hetket.append(_aika(v["alku"]))
@@ -904,10 +941,10 @@ class PaikallinenOhjaus:
             if kaynnistys:
                 self._seuraa(mukana_ohjattavat(at))
             tehtavat: list[tuple[dict[str, Any], dict[str, Any], bool]] = []
-            vahdin = vahti_entiteetit(at)
+            vahdin = paikalliset_entiteetit(at)
             for e in at["entiteetit"]:
                 if e["suojattu"] or e["entiteetti"] in vahdin:
-                    continue  # suojattu, tai vahti ohjaa (vahti voittaa vaiheet)
+                    continue  # suojattu, tai vahti / paikallinen puhallin ohjaa (voittaa vaiheet)
                 vaihe = aktiivinen_vaihe(e, nyt)
                 # Hub v5.41: huoneanturin ehto (jo lämmin / mukavuuslattia) arvioidaan paikallisesti.
                 if vaihe is not None and ehto_tayttyy(self.hass, vaihe.get("ehto"), nyt) is False:
@@ -1098,11 +1135,11 @@ class PaikallinenOhjaus:
                     "normaaliin lämpöön, muut Home Assistantin omaan ohjaukseen",
                     at["voimassa_asti"],
                 )
-        vahdin = vahti_entiteetit(at)
+        vahdin = paikalliset_entiteetit(at)
         for e in at["entiteetit"]:
             eid = e["entiteetti"]
             if e["suojattu"] or eid in self._varatila_tehty or eid in vahdin:
-                continue  # vahti jatkaa omaa ohjaustaan myös varatilassa
+                continue  # vahti ja paikallinen puhallin jatkavat omaa ohjaustaan myös varatilassa
             self._varatila_tehty.add(eid)
             vt = e["varatila"]
             if vt["tyyppi"] != "normaali" or vt["arvo"] is None or not eid.startswith("climate."):
@@ -1170,6 +1207,10 @@ class PaikallinenOhjaus:
             self.tilat.pysayta()
             self.tilat.tyhjenna()
             self.vahti_viimeisin.clear()
+            self._puhaltimet_edellinen = None
+            for muisti in (self._puhallin_historia, self._puhallin_kaynnistetty, self._puhallin_tauko,
+                           self._puhallin_komento, self._puhallin_kirjattu, self.puhallin_viimeisin):
+                muisti.clear()
             self._tallenna()
             self._ilmoita()
 
@@ -1211,6 +1252,8 @@ class PaikallinenOhjaus:
             for e in at["entiteetit"]:
                 if e.get("rooli") == VAHTI_ROOLI and not e.get("vahti"):
                     _LOGGER.warning("Vahti %s: asetukset eivät kelpaa; entiteettiä ei ohjata", e["entiteetti"])
+                if e.get("rooli") == P.PUHALLIN_ROOLI and not e.get("puhallin") and e.get("puhallin_syy"):
+                    _LOGGER.debug("Puhallin %s ohjataan vaiheilla (Hub: %s)", e["entiteetti"], e["puhallin_syy"])
         vahdit = self.vahdit()
         if vahdit != self._vahdit_edellinen:
             self._vahdit_edellinen = vahdit
@@ -1231,9 +1274,35 @@ class PaikallinenOhjaus:
                         for eid, v in vahdit
                     ),
                 )
-        if not vahdit:
+        puhaltimet = self.puhaltimet()
+        if puhaltimet != self._puhaltimet_edellinen:
+            self._puhaltimet_edellinen = puhaltimet
+            mukana = {eid for eid, _ in puhaltimet}
+            for muisti in (self._puhallin_kaynnistetty, self._puhallin_tauko, self._puhallin_komento,
+                           self._puhallin_kirjattu, self.puhallin_viimeisin):
+                for eid in list(muisti):
+                    if eid not in mukana:
+                        del muisti[eid]
+            kaytossa = {p["anturi"] for _, p in puhaltimet}
+            for anturi in list(self._puhallin_historia):
+                if anturi not in kaytossa:
+                    del self._puhallin_historia[anturi]
+            if puhaltimet:
+                _LOGGER.info(
+                    "Puhaltimet paikallisesti: %d (%s)",
+                    len(puhaltimet),
+                    ", ".join(
+                        f"{eid} ← {p['anturi']}, {'ohjaa' if self._vahti_komentaa(p) else 'kuiva-ajo'}"
+                        for eid, p in puhaltimet
+                    ),
+                )
+        if not vahdit and not puhaltimet:
             return
-        anturit = sorted({v["anturi"] for _, v in vahdit})
+        anturit = sorted(
+            {v["anturi"] for _, v in vahdit}
+            | {p["anturi"] for _, p in puhaltimet}
+            | {p["anturi_lampo"] for _, p in puhaltimet if p["anturi_lampo"]}
+        )
         self._vahti_seuranta = async_track_state_change_event(self.hass, anturit, self._vahti_anturi_muuttui)
         self._vahti_ajastin = async_track_time_interval(self.hass, self._vahti_vali, VAHTI_TARKISTUS)
         if self._kaynnissa:
@@ -1258,6 +1327,16 @@ class PaikallinenOhjaus:
                     await self._arvioi_vahti(eid, vahti, nyt)
                 except Exception:  # noqa: BLE001 – yksi vahti ei saa kaataa muita
                     _LOGGER.exception("Vahdin %s arviointi epäonnistui", eid)
+            komennettu = False
+            for eid, puhallin in self.puhaltimet():
+                try:
+                    komennettu = await self._arvioi_puhallin(eid, puhallin, nyt) or komennettu
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Puhaltimen %s arviointi epäonnistui", eid)
+        if komennettu:
+            # Hub v5.81: tilaraportti heti komennon jälkeen (Hub luopuu paikallisesta, jos raportti vanhenee).
+            self._tausta(self.tilat.laheta(), "tilat_puhallin")
+            self._ilmoita()
 
     async def _arvioi_vahti(self, eid: str, vahti: dict[str, Any], nyt: datetime) -> None:
         paatos = vahti_paatos(self.hass, vahti, eid, nyt)
@@ -1298,6 +1377,103 @@ class PaikallinenOhjaus:
         }
         _LOGGER.info("Vahti %s: %s → %s (%s; syyt: %s)", nimi, eid, toimi, paatos["syy"], syyt)
         self.loki.kirjaa(eid, toimi, "vahti", "vahti")
+
+    # --- Puhaltimet (v0.11, Hub v5.81) ---
+
+    def puhaltimet(self) -> list[tuple[str, dict[str, Any]]]:
+        """Paikallisesti ohjattavat puhaltimet (entiteetti, sääntö); sama entiteetti kerran. Jatkavat
+        tallennetulla säännöllä myös `voimassa_asti`-hetken jälkeen (kuten vahdit); kumottu tunnus lopettaa."""
+        at = self.aikataulu
+        if not at or self.tunnus_kumottu:
+            return []
+        tulos: dict[str, dict[str, Any]] = {}
+        for e in at["entiteetit"]:
+            p = e.get("puhallin")
+            if p and e["entiteetti"] not in tulos:
+                tulos[e["entiteetti"]] = p
+        return list(tulos.items())
+
+    def _puhallin_lukemat(self, p: dict[str, Any], nyt: datetime) -> tuple[float | None, float | None, list[tuple[datetime, float]]]:
+        """Kosteus, lämpö ja kosteuden lukemahistoria (nousu-ikkuna). Uusi lukema lisätään historiaan."""
+        lukema, aika = P.lue_lukema(self.hass, p["anturi"], p["hiljaa_min"], nyt)
+        lampo, _ = P.lue_lukema(self.hass, p["anturi_lampo"], p["hiljaa_min"], nyt, lampo=True)
+        historia = self._puhallin_historia.setdefault(p["anturi"], deque(maxlen=P.HISTORIA_MAX))
+        ikkuna = max(
+            (x["rajat"]["nousu_ikkuna_min"] for _, x in self.puhaltimet() if x["anturi"] == p["anturi"]),
+            default=p["rajat"]["nousu_ikkuna_min"],
+        )
+        raja = nyt - timedelta(minutes=ikkuna)
+        while historia and historia[0][0] < raja:
+            historia.popleft()
+        aiemmat = list(historia)
+        if lukema is not None and aika is not None and (not historia or historia[-1][0] != aika):
+            historia.append((aika, lukema))
+        return lukema, lampo, aiemmat
+
+    async def _arvioi_puhallin(self, eid: str, p: dict[str, Any], nyt: datetime) -> bool:
+        """Arvioi yksi puhallin. True = komento lähetettiin onnistuneesti."""
+        lukema, lampo, historia = self._puhallin_lukemat(p, nyt)
+        laite = self.hass.states.get(eid)
+        paalla = None
+        if laite is not None and laite.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN, "", None):
+            paalla = laite.state != STATE_OFF
+        kesto_min = 0.0
+        if paalla is False:
+            self._puhallin_kaynnistetty.pop(eid, None)
+        elif paalla:
+            alku = self._puhallin_kaynnistetty.get(eid) or laite.last_changed
+            kesto_min = max(0.0, (nyt - alku).total_seconds() / 60)
+        tauko = self._puhallin_tauko.get(eid)
+        if tauko is not None and nyt >= tauko:
+            self._puhallin_tauko.pop(eid, None)
+            tauko = None
+        paatos = P.paatos(p, nyt, paalla, lukema, lampo, historia, kesto_min, tauko)
+        toimi, syy = paatos["toimi"], paatos["syy"]
+        edellinen = self.puhallin_viimeisin.get(eid) or {}
+        self.puhallin_viimeisin[eid] = {
+            "haluttu": paatos["haluttu"],
+            # Laite ei saatavilla: säilytetään edellinen syy (raportti ei arvaa uutta).
+            "syy": syy if syy is not None else edellinen.get("syy"),
+            "lukema": lukema,
+            "komennettu": eid in self._puhallin_komento,
+            "tavoite": self._puhallin_komento.get(eid),
+        }
+        komentaa = self._vahti_komentaa(p)
+        avain = (toimi, syy, paalla, komentaa)
+        uusi = self._puhallin_kirjattu.get(eid) != avain
+        self._puhallin_kirjattu[eid] = avain
+        if toimi is None:
+            if uusi:
+                _LOGGER.debug("Puhallin %s: ei komentoa (%s, kosteus %s)", eid, syy, lukema)
+            return False
+        if not komentaa:
+            if uusi:
+                _LOGGER.info(
+                    "Puhallin %s: tekisi: %s (syy %s, kosteus %s) – ei suoriteta (%s)",
+                    eid, toimi, syy, lukema,
+                    "komennot pois päältä" if not (self.aikataulu or {}).get("komennot")
+                    else "kuiva-ajo" if p["kuiva_ajo"] or not p["ohjaa"] else "suojattu",
+                )
+            return False
+        try:
+            await self._vahti_ohjaa(eid, toimi)
+        except Exception as err:  # noqa: BLE001
+            if uusi:
+                _LOGGER.warning("Puhallin %s: %s epäonnistui (syy %s): %s", eid, toimi, syy, err)
+                self.loki.kirjaa(eid, toimi, "puhallin", syy, ok=False, virhe=str(err))
+            return False
+        self._puhallin_kirjattu.pop(eid, None)
+        self._puhallin_komento[eid] = toimi == "paalle"
+        if toimi == "paalle":
+            self._puhallin_kaynnistetty[eid] = nyt
+        else:
+            self._puhallin_kaynnistetty.pop(eid, None)
+            if syy == P.SYY_MAX_TAUKO:
+                self._puhallin_tauko[eid] = nyt + timedelta(minutes=p["rajat"]["max_tauko_min"])
+        self.puhallin_viimeisin[eid].update({"komennettu": True, "tavoite": toimi == "paalle"})
+        _LOGGER.info("Puhallin %s → %s (syy %s, kosteus %s)", eid, toimi, syy, lukema)
+        self.loki.kirjaa(eid, toimi, "puhallin", syy)
+        return True
 
     async def _vahti_ohjaa(self, eid: str, toimi: str) -> None:
         """turn_on/turn_off entiteetin domainin mukaan (light, switch; termostaatti kuten
