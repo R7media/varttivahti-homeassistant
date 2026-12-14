@@ -80,6 +80,15 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - **Vahti voittaa:** vahdin laitetta ei ohjata aikataulun vaiheilla eikä varatilalla. Vahdit jatkavat tallennetuilla asetuksilla myös aikataulun päätyttyä; kumottu tunnus lopettaa ne.
 - Vahtikomentoja ei kuitata Varttivahtiin (niillä ei ole vaihetunnusta); ne kirjataan lokiin. Diagnostiikka-anturin **Aikataulu** attribuutit `vahteja` (käytössä olevat) ja `vahdit_kuiva` (joista kuiva-ajossa).
 
+### Laitteiden tila (0.8)
+
+- Integraatio kertoo Varttivahdille, onko jokainen sen ohjaama laite (aikataulun laitteet: valaistus, puhallin, lattialämmitys, varaaja, rele, vahti ym.; ei antureita) **päällä vai pois**. Näin sovellus näyttää laitteen todellisen tilan, ei pelkkää aikataulua.
+- Tila luetaan Home Assistantista: kytkin, valo, puhallin ja `input_boolean` *on*/*off*; termostaatti ja varaaja ovat pois vain tilassa *off*. Jos laite ei ole saatavilla tai tila on tuntematon, tila lähetetään tyhjänä (ei arvata). Aikana lähetetään tilan viimeisin muutoshetki.
+- Vahdin laitteella mukana vahdin tunniste sekä viimeisimmän vahtipäätöksen syy (*ehto* = lukema rajalla, *hiljaa* = anturi hiljaa, *kuiva* = kuiva-ajo, vain kirjattu) ja tieto, lähettikö integraatio itse viimeisimmän komennon. Jos laitteen tila on muuttunut vahdin komennon jälkeen muuta kautta, syytä ei arvata.
+- Muuttunut tila lähetetään noin minuutin välein, muuten jokainen vähintään 10 minuutin välein, ja kerran heti aikataulun haun jälkeen. Lukemien tavoin tilat väistävät, kun Varttivahdin kutsuraja lähestyy.
+- **Kanava (Shelly):** monikanavaisen Shellyn (esim. Plus 2PM, Pro 4PM) kytkin- ja valoriveille lisätään entiteettilistaan lähdön numero (`kanava`, 0–7), jotta Varttivahti tunnistaa saman fyysisen lähdön myös Shelly-yhteyden kautta. Numero luetaan vain Shelly-integraation tunnisteesta; jos se ei ole varma, kanavaa ei lähetetä.
+- Diagnostiikka-anturin **Aikataulu** attribuutit `tiloja_raportoitu` (viimeisimmän erän rivit) ja `tilat_viimeksi` (aika).
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
@@ -147,6 +156,15 @@ Varttivahti computes a price-based schedule for floor heating, lighting and rela
 - **Commands only when the watch controls:** in dry run (or while control is off) the integration only logs «tekisi: …» (would do) once per situation, with the reasons. The schedule's kill switch (commands off) also blocks watch commands.
 - **The watch wins:** a watch's device is not controlled by schedule steps or fallback mode. Watches continue with their stored settings after the schedule ends; a revoked token stops them.
 - Watch commands are not acknowledged to Varttivahti (they have no step id); they are logged. Diagnostic sensor **Schedule** attributes `vahteja` (active watches) and `vahdit_kuiva` (of which in dry run).
+
+### Device state (0.8)
+
+- The integration tells Varttivahti whether each device it controls (the schedule's devices: lighting, fan, floor heating, water heater, relay, watch etc.; not sensors) is **on or off**, so the app shows the device's real state, not just the schedule.
+- The state is read from Home Assistant: switch, light, fan and `input_boolean` *on*/*off*; thermostats and water heaters are off only in state *off*. If the device is unavailable or its state is unknown, the state is sent empty (no guessing). The time sent is the state's last change.
+- For a watch's device, the watch id is included, together with the reason for the latest watch decision (*ehto* = reading at a limit, *hiljaa* = sensor silent, *kuiva* = dry run, only logged) and whether the integration itself sent the latest command. If the device state has changed by other means after the watch's command, no reason is guessed.
+- Changed states are sent about once a minute, otherwise every device at least every 10 minutes, and once right after the schedule is fetched. Like sensor readings, states give way when Varttivahti's rate limit is near.
+- **Channel (Shelly):** for switch and light rows of multi-channel Shelly devices (e.g. Plus 2PM, Pro 4PM) the entity list carries the output number (`kanava`, 0–7) so Varttivahti recognises the same physical output also through its Shelly connection. The number is read only from the Shelly integration's unique id; if it is not certain, no channel is sent.
+- Diagnostic sensor **Schedule** attributes `tiloja_raportoitu` (rows in the latest batch) and `tilat_viimeksi` (time).
 
 ## Licence
 

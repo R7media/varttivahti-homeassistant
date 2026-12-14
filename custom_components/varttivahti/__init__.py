@@ -7,6 +7,7 @@ komennot (v0.2, varaaja.py) ja Hubin laatiman aikataulun paikallinen suoritus
 (v0.3, aikataulu.py), joka jatkuu tallennetulla aikataululla Hubin katkon ajan.
 Anturit (v0.4, anturit.py): laite_tunniste, lämpö-/kosteus-/läsnäoloanturit
 entiteettilistassa ja liitettyjen anturien lukemat.
+Laitteiden tila (v0.8, tilat.py): ohjattavien laitteiden päällä/pois Hubiin, Shelly-kanava.
 """
 from __future__ import annotations
 

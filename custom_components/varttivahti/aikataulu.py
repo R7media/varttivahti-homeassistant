@@ -16,6 +16,8 @@ Aivot Hubissa, kädet kotona. Integraatio
 8) (v0.7, Hub v5.57) ohjaa vahdit (rooli `vahti`, esim. pakkasvahti) paikallisesti HA-anturin
    lukeman mukaan: rajat ja hystereesi, min_kaynti/min_tauko, hiljaisen anturin tila.
    Komento vain, kun `ohjaa` on true; muuten kirjataan «tekisi». Vahti voittaa vaiheet.
+9) (v0.8, Hub v5.73/v5.60) raportoi ohjattavien laitteiden tilan (`/ha/tilat`, tilat.py) ja
+   lisää entiteettilistan Shelly-riveille `kanava`n (saman fyysisen lähdön tunnistus).
 
 Turvat:
 - `komennot: false` → ei suoriteta mitään, vain kirjataan. `kuiva_ajo` → ei suoriteta,
@@ -74,8 +76,18 @@ from .const import (
     POLKU_KUITTAUS,
     VAHTI_TARKISTUS,
 )
-from .anturit import ANTURIT, LUOKKA_JARJESTYS, AnturiLukemat, laite_tunniste, laiteluokka, liitetyt_anturit, on_anturi
+from .anturit import (
+    ANTURIT,
+    LUOKKA_JARJESTYS,
+    AnturiLukemat,
+    laite_tunniste,
+    laiteluokka,
+    liitetyt_anturit,
+    on_anturi,
+    shelly_kanava,
+)
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, hae, laheta
+from .tilat import SYY_EHTO, SYY_HILJAA, SYY_KUIVA, TilaRaportti
 from .varaaja import celsiuksiksi, jarjestelman_yksikkoon
 
 _LOGGER = logging.getLogger(__name__)
@@ -335,15 +347,17 @@ def vahti_haluttu(vahti: dict[str, Any], lukema: float | None) -> tuple[str | No
 
 
 def vahti_paatos(hass: HomeAssistant, vahti: dict[str, Any], eid: str, nyt: datetime) -> dict[str, Any]:
-    """Vahdin päätös: {haluttu, toimi, syy, paalla}. `toimi` on komento, joka tehdään nyt
+    """Vahdin päätös: {haluttu, toimi, syy, paalla, hiljaa}. `toimi` on komento, joka tehdään nyt
     (None = ei mitään: ennallaan, jo halutussa tilassa, laite ei saatavilla tai
     min_kaynti/min_tauko kesken). `paalla` = laitteen nykyinen tila (None = ei tiedossa)."""
-    haluttu, syy = vahti_haluttu(vahti, vahti_lukema(hass, vahti, nyt))
+    lukema = vahti_lukema(hass, vahti, nyt)
+    hiljaa = lukema is None
+    haluttu, syy = vahti_haluttu(vahti, lukema)
     laite = hass.states.get(eid)
     if laite is None or laite.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, "", None):
-        return {"haluttu": haluttu, "toimi": None, "syy": f"{syy}; laite ei saatavilla", "paalla": None}
+        return {"haluttu": haluttu, "toimi": None, "syy": f"{syy}; laite ei saatavilla", "paalla": None, "hiljaa": hiljaa}
     paalla = laite.state != STATE_OFF
-    tulos = {"haluttu": haluttu, "toimi": None, "syy": syy, "paalla": paalla}
+    tulos = {"haluttu": haluttu, "toimi": None, "syy": syy, "paalla": paalla, "hiljaa": hiljaa}
     if haluttu is None or paalla == (haluttu == "paalle"):
         return tulos  # ennallaan tai jo halutussa tilassa: ei turhaa komentoa
     raja_min = vahti["min_kaynti_min"] if paalla else vahti["min_tauko_min"]
@@ -376,10 +390,15 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     if asti is None:
         return None
     optimi = data.get("optimi") is True
+    # Hub v5.70/v5.71: ilman Optimia lisäpaketit avaavat omat roolinsa (puhallin, vahti; tukirooli anturi).
+    pr = data.get("paketti_roolit")
+    paketti_roolit = {x for x in pr if isinstance(x, str)} if isinstance(pr, list) else set()
     entiteetit: list[dict[str, Any]] = []
-    raaka_lista = data.get("entiteetit") if optimi else []
+    raaka_lista = data.get("entiteetit") if (optimi or paketti_roolit) else []
     for raaka in raaka_lista if isinstance(raaka_lista, list) else []:
         if not isinstance(raaka, dict):
+            continue
+        if not optimi and raaka.get("rooli") not in paketti_roolit:
             continue
         eid = raaka.get("entiteetti")
         if not isinstance(eid, str) or eid.split(".", 1)[0] not in OHJATTAVAT or "." not in eid:
@@ -522,6 +541,10 @@ class PaikallinenOhjaus:
         self._vahti_ajastin: Callable[[], None] | None = None
         self._vahti_kirjattu: dict[str, Any] = {}  # entiteetti → viimeksi kirjattu päätös
         self._vahdit_edellinen: list[tuple[str, dict[str, Any]]] | None = None
+        # Tilaraportti (v0.8, Hub v5.73): vahdin viimeisin päätös, joka johti toimeen:
+        # entiteetti → {syy: ehto|hiljaa|kuiva, komennettu, tavoite (päällä?)}.
+        self.vahti_viimeisin: dict[str, dict[str, Any]] = {}
+        self.tilat = TilaRaportti(self)
 
     @property
     def palvelin(self) -> str:
@@ -547,6 +570,7 @@ class PaikallinenOhjaus:
             peru()
         self._peruttavat.clear()
         self.anturit.pysayta()
+        self.tilat.pysayta()
         for nimi in ("_ajastin", "_seuranta", "_entiteetti_ajastin", "_vahti_seuranta", "_vahti_ajastin"):
             peru = getattr(self, nimi)
             if peru:
@@ -572,6 +596,7 @@ class PaikallinenOhjaus:
         self._tausta(self._aloitus(), "aloitus")
         if not self.tunnus_kumottu:
             self.anturit.kaynnista()
+            self.tilat.kaynnista()
 
     async def _aloitus(self) -> None:
         # Ensin tallennettu aikataulu (toimii ilman Hubia), sitten haku ja entiteettilista.
@@ -626,6 +651,9 @@ class PaikallinenOhjaus:
             # v0.7: käytössä olevat vahdit ja niistä ne, jotka vain kirjaavat (kuiva-ajo / ei ohjaa)
             "vahteja": len(vahdit),
             "vahdit_kuiva": sum(1 for _, v in vahdit if not self._vahti_komentaa(v)),
+            # v0.8: tilaraportti (viimeisimmän erän rivimäärä ja aika)
+            "tiloja_raportoitu": self.tilat.raportoitu,
+            "tilat_viimeksi": self.tilat.viimeisin_lahetys.isoformat() if self.tilat.viimeisin_lahetys else None,
         }
 
     # --- Tallennus ---
@@ -736,6 +764,9 @@ class PaikallinenOhjaus:
                 )
             await self._kasittele(nyt)
         await self.laheta_jono()
+        if uusi is not None and self._kaynnissa:
+            # Hub v5.73: tilat kerran heti aikataulun haun jälkeen (muuttuneet; ensimmäisellä kaikki).
+            self._tausta(self.tilat.laheta(), "tilat_haku")
 
     def _ota_kayttoon(self, uusi: dict[str, Any], nyt: datetime) -> None:
         vanha = self.aikataulu
@@ -1065,6 +1096,9 @@ class PaikallinenOhjaus:
             self.liitetyt_anturit = None
             self.anturit.pysayta()
             self.anturit.tyhjenna()
+            self.tilat.pysayta()
+            self.tilat.tyhjenna()
+            self.vahti_viimeisin.clear()
             self._tallenna()
             self._ilmoita()
 
@@ -1113,6 +1147,9 @@ class PaikallinenOhjaus:
             for eid in list(self._vahti_kirjattu):
                 if eid not in mukana:
                     del self._vahti_kirjattu[eid]
+            for eid in list(self.vahti_viimeisin):
+                if eid not in mukana:
+                    del self.vahti_viimeisin[eid]
             if vahdit:
                 _LOGGER.info(
                     "Vahdit: %d käytössä (%s)",
@@ -1166,6 +1203,7 @@ class PaikallinenOhjaus:
                 _LOGGER.debug("Vahti %s (%s): ei komentoa (%s)", nimi, eid, paatos["syy"])
             return
         if not komentaa:
+            self.vahti_viimeisin[eid] = {"syy": SYY_KUIVA, "komennettu": False, "tavoite": toimi == "paalle"}
             if uusi:
                 _LOGGER.info(
                     "Vahti %s (%s): tekisi: %s → %s (%s; %s; syyt: %s) – ei suoriteta",
@@ -1183,6 +1221,9 @@ class PaikallinenOhjaus:
             return
         # Onnistunut komento: seuraava kirjaus sallitaan heti, kun tilanne muuttuu.
         self._vahti_kirjattu.pop(eid, None)
+        self.vahti_viimeisin[eid] = {
+            "syy": SYY_HILJAA if paatos.get("hiljaa") else SYY_EHTO, "komennettu": True, "tavoite": toimi == "paalle",
+        }
         _LOGGER.info("Vahti %s: %s → %s (%s; syyt: %s)", nimi, eid, toimi, paatos["syy"], syyt)
 
     async def _vahti_ohjaa(self, eid: str, toimi: str) -> None:
@@ -1311,7 +1352,8 @@ class PaikallinenOhjaus:
 
     def keraa_entiteetit(self) -> list[dict[str, Any]]:
         """Ohjattavat (climate, light, switch) ensin, sitten anturit (vain lämpö, kosteus,
-        läsnäolo/liike); yhteensä enintään 300. Rivi: entiteetti, nimi?, alue?, laite_tunniste?"""
+        läsnäolo/liike); yhteensä enintään 300. Rivi: entiteetti, nimi?, alue?, laite_tunniste?,
+        kanava? (Shelly switch/light, Hub v5.60)"""
         entiteetit = er.async_get(self.hass)
         laitteet = dr.async_get(self.hass)
         alueet = ar.async_get(self.hass)
@@ -1335,6 +1377,10 @@ class PaikallinenOhjaus:
             tunniste = laite_tunniste(laite, merkinta.platform if merkinta else None)
             if tunniste:
                 rivi["laite_tunniste"] = tunniste
+            # Hub v5.60: monikanavaisen Shellyn lähtö (0–7), vain kun unique_id kertoo sen varmasti.
+            kanava = shelly_kanava(tila.domain, merkinta)
+            if kanava is not None:
+                rivi["kanava"] = kanava
             if anturi:
                 # 0.6.0 (Hub v5.61): luokka ja yksikkö, jotta Varttivahti tarjoaa oikeat anturit oikeisiin rooleihin.
                 luokka = laiteluokka(tila, merkinta)

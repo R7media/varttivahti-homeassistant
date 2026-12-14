@@ -101,6 +101,29 @@ def laite_tunniste(laite: dr.DeviceEntry | None, alusta: str | None = None) -> s
     return None
 
 
+# --- Kanavavihje (Hub v5.60) ---
+
+# Shelly-integraation unique_id:n loppu: Gen2+ (RPC) `<mac>-switch:1` / `<mac>-light:0`,
+# Gen1 (block) `<mac>-relay_1` / `<mac>-light_0`. Muuta muotoa ei tulkita (ei arvata).
+_SHELLY_KANAVA = re.compile(r"[-_](?:switch:(\d+)|light:(\d+)|relay_(\d+)|light_(\d+))$")
+KANAVA_MAX = 7
+SHELLY_ALUSTA = "shelly"
+
+
+def shelly_kanava(verkkotunnus: str, merkinta: er.RegistryEntry | None) -> int | None:
+    """Monikanavaisen Shellyn lähdön numero (0–7) switch-/light-entiteetille, muuten None."""
+    if verkkotunnus not in ("switch", "light") or merkinta is None or merkinta.platform != SHELLY_ALUSTA:
+        return None
+    uid = merkinta.unique_id
+    if not isinstance(uid, str):
+        return None
+    osuma = _SHELLY_KANAVA.search(uid)
+    if not osuma:
+        return None
+    kanava = int(next(x for x in osuma.groups() if x is not None))
+    return kanava if 0 <= kanava <= KANAVA_MAX else None
+
+
 # --- Anturien valinta ---
 
 
@@ -134,7 +157,9 @@ def liitetyt_anturit(data: Any) -> list[str] | None:
     if not isinstance(data.get("entiteetit"), list):
         return energia if isinstance(energia_lista, list) else None
     # Hub v5.37: ilman Optimia entiteetit on tyhjä, eikä anturiliitoksia ole → vain energia-anturit.
-    if data.get("optimi") is False:
+    # Hub v5.71: lisäpaketin tukirooli «anturi» (esim. vahdin anturi) avaa anturirivit ilman Optimia.
+    pr = data.get("paketti_roolit")
+    if data.get("optimi") is False and not (isinstance(pr, list) and ROOLI_ANTURI in pr):
         return energia
     anturirivit = [
         r for r in data["entiteetit"]
