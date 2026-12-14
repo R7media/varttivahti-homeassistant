@@ -106,7 +106,8 @@ class VarttivahtiOptionsFlow(OptionsFlow):
     käyttäjä on kytkenyt sovelluksessa «Varaaja seuraa Koti/Poissa-tilaa». Ilman valintaa
     komentoja ei suoriteta. Tyhjennetty valinta poistaa varaajan.
 
-    Jaettavat entiteetit: valinta tallennetaan, mutta niitä ei lähetetä palvelimelle.
+    Jaettavat entiteetit (0.11.2): kun valinta on tehty, Varttivahtiin ilmoitetaan vain valitut entiteetit.
+    Tyhjä valinta = kaikki ohjattavat ja tunnistetut anturit (aiempi käytös).
     """
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

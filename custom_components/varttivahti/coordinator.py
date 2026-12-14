@@ -240,6 +240,8 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _varaaja_kierros(self, komennot: Any) -> None:
         async with self._varaaja_lukko:
+            # 0.11.2 (katselmointi b): epäonnistuneet kuittaukset yritetään uudelleen ennen uusia komentoja.
+            await self._kuittaa_jono()
             if isinstance(komennot, list):
                 uudet = [k for k in komennot if not (isinstance(k, dict) and str(k.get("id")) in self._kasitellyt)]
                 for k in uudet:
@@ -285,17 +287,38 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return {"min": ala, "max": yla}
         return None
 
-    async def _kuittaa(self, kuittaus: dict[str, Any]) -> None:
+    async def _kuittaa_jono(self) -> None:
+        """Lähetä aiemmin epäonnistuneet kuittaukset (vanhin ensin). Ensimmäinen virhe keskeyttää: loput odottavat."""
+        jono = getattr(self, "_kuittaamatta", None)
+        while jono:
+            if not await self._kuittaa(jono[0], uudelleen=True):
+                return
+            jono.popleft()
+
+    async def _kuittaa(self, kuittaus: dict[str, Any], uudelleen: bool = False) -> bool:
+        """0.11.2 (katselmointi b): komento merkitään käsitellyksi ennen suoritusta (ei kaksoissuoritusta pitkässä
+        kyselyssä), joten kuittaus ei saa kadota: epäonnistunut kuittaus jää jonoon (enintään 50) ja lähetetään
+        seuraavalla kierroksella. Palauttaa True, kun Varttivahti otti kuittauksen vastaan."""
+        if not hasattr(self, "_kuittaamatta"):
+            self._kuittaamatta = deque(maxlen=50)
         try:
             vastaus = await laheta(
                 self.hass, self._palvelin, self._tunnus, POLKU_KUITTAUS, kuittaus
             )
         except VarttivahtiVirhe as err:
-            _LOGGER.warning("Varaajakomennon %s kuittaus epäonnistui: %s", kuittaus.get("id"), err)
-            return
+            # Pysyvä hylkäys (4xx paitsi 408/429, esim. tuntematon tai vanhentunut komento) → ei jonoon, ettei jono jumitu.
+            pysyva = err.status is not None and 400 <= err.status < 500 and err.status not in (408, 429)
+            _LOGGER.warning("Varaajakomennon %s kuittaus epäonnistui%s: %s", kuittaus.get("id"),
+                            "" if pysyva else " (yritetään uudelleen)", err)
+            if pysyva:
+                return True   # käsitelty: ei uudelleenyritystä
+            if not uudelleen:
+                self._kuittaamatta.append(kuittaus)
+            return False
         _LOGGER.info(
             "Varaajakomento %s kuitattu, Varttivahti: %s", kuittaus.get("id"), vastaus.get("tila")
         )
+        return True
 
     async def _laheta_lukema(self) -> None:
         """Varaajan nykytila joka kyselyllä (palvelimen raja 20 / min, kysely 1 / min)."""
