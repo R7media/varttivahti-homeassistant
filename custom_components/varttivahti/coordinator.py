@@ -171,6 +171,8 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._varaaja: str | None = entry.options.get(CONF_VARAAJA) or None
         self._varaaja_lukko = asyncio.Lock()
         self._toimintatilat: dict[str, str] = {}
+        # 0.9.1: sama komento voi tulla sekä minuuttikyselyssä että pitkässä kyselyssä ennen kuittausta.
+        self._kasitellyt: deque[str] = deque(maxlen=200)
         self.aikataulu = None  # PaikallinenOhjaus, asetetaan __init__.py:ssä
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -183,21 +185,42 @@ class VarttivahtiCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ConfigEntryAuthFailed(str(err)) from err
         except VarttivahtiVirhe as err:
             raise UpdateFailed(str(err)) from err
+        self._kasittele(data, varaajan_lukema=True)
+        return data
+
+    def _kasittele(self, data: dict[str, Any], varaajan_lukema: bool) -> None:
+        """Tila-vastaus (minuuttikysely tai pitkä kysely): aikataulun versio ja varaajakomennot."""
         if self.aikataulu is not None:
             # Hub v5.34: aikataulun versio tila-kyselyssä; muuttunut versio haetaan heti.
             self.aikataulu.tila_versio(data.get("aikataulu_versio"))
         komennot = data.get("komennot")
-        if self._varaaja or (isinstance(komennot, list) and komennot):
+        on_komentoja = isinstance(komennot, list) and bool(komennot)
+        if (self._varaaja and varaajan_lukema) or on_komentoja:
             # Taustalla: komennon odotus ei viivästytä antureita. Lukko pitää järjestyksen.
             self.config_entry.async_create_background_task(
                 self.hass, self._varaaja_kierros(komennot), f"{DOMAIN}_varaaja"
             )
-        return data
+
+    def pitka_kysely_vastasi(self, data: Any) -> None:
+        """v0.9.1 (Hub v5.76): pitkän kyselyn vastaus käsitellään heti (versio, varaajakomennot, hinnat).
+        Varaajan lukema lähetetään vain minuuttikyselyssä (raja 20 / min)."""
+        if not isinstance(data, dict):
+            return
+        self._kasittele(data, varaajan_lukema=False)
+        # Ei async_set_updated_data: se siirtäisi minuuttikyselyä joka kerta, ja varaajan lukema jäisi lähtemättä.
+        self.data = data
+        self.async_update_listeners()
 
     # --- Varaaja: komennot, kuittaus ja lukema (rajapinta v5.26) ---
 
     async def _varaaja_kierros(self, komennot: Any) -> None:
         async with self._varaaja_lukko:
+            if isinstance(komennot, list):
+                uudet = [k for k in komennot if not (isinstance(k, dict) and str(k.get("id")) in self._kasitellyt)]
+                for k in uudet:
+                    if isinstance(k, dict) and k.get("id") is not None:
+                        self._kasitellyt.append(str(k["id"]))
+                komennot = uudet
             try:
                 await kasittele_komennot(
                     self.hass, self._varaaja, komennot, self._kuittaa, self._toimintatilat

@@ -45,6 +45,7 @@ class Kuuntelija:
         tila_data: Callable[[], Any],
         versio: Callable[[], str | None],
         muuttui: Callable[[Any], None],
+        vastasi: Callable[[Any], None] | None = None,
         nuku: Callable[[float], Awaitable[None]] = asyncio.sleep,
         kello: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -52,11 +53,13 @@ class Kuuntelija:
         self._tila_data = tila_data
         self._versio = versio
         self._muuttui = muuttui
+        self._vastasi = vastasi
         self._nuku = nuku
         self._kello = kello
         self.kyselyja = 0
         self.muutoksia = 0
         self.kaynnissa = True
+        self._nahdyt_komennot: set[str] = set()
 
     def pysayta(self) -> None:
         self.kaynnissa = False
@@ -77,12 +80,26 @@ class Kuuntelija:
             _LOGGER.debug("Pitkä kysely epäonnistui (%s); uusi yritys %s s päästä", err, tauko)
             return tauko
         self.kyselyja += 1
+        # Uusi varaajakomento (tunniste, jota ei ole nähty): uusi kysely heti. Jo nähty komento ei herätä
+        # silmukkaa, vaikka Hub palauttaisi sen uudelleen ennen kuittausta.
+        ids = {
+            str(k.get("id")) for k in (data.get("komennot") if isinstance(data, dict) else None) or []
+            if isinstance(k, dict) and k.get("id") is not None
+        } if isinstance(data, dict) and isinstance(data.get("komennot"), list) else set()
+        komentoja = bool(ids - self._nahdyt_komennot)
+        self._nahdyt_komennot = (self._nahdyt_komennot | ids) if len(self._nahdyt_komennot) < 500 else ids
+        if self._vastasi is not None:
+            # 0.9.1: koko vastaus koordinaattorille (versio, varaajakomennot, hinnat) – käsittelee myös version
+            self._vastasi(data)
         uusi = data.get("aikataulu_versio") if isinstance(data, dict) else None
         if isinstance(uusi, str) and uusi != versio:
             self.muutoksia += 1
             _LOGGER.info("Pitkä kysely: aikataulun versio muuttui; haetaan heti")
-            self._muuttui(uusi)
+            if self._vastasi is None:
+                self._muuttui(uusi)
             return 0
+        if komentoja:
+            return 0  # varaajakomento herätti: uusi kysely heti
         if not tuettu(data):
             return PITKA_KYSELY_TAUKO_S  # Hub lopetti tuen (esim. palautus vanhaan)
         if self._kello() - alku < PITKA_KYSELY_MIN_KESTO_S:
