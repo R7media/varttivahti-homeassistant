@@ -11,6 +11,10 @@ komennettu?}]}`, enintään 200 riviä erässä.
 - Vahtijäsenellä `vahti` (vahdin id) sekä, jos vahti on tehnyt päätöksen, `syy`
   (`ehto` = lukema rajan yli/alle, `hiljaa` = anturi hiljaa, `kuiva` = vain kirjattu) ja
   `komennettu` (lähettikö integraatio itse viimeisimmän komennon).
+- Paikallisesti ohjatulla puhaltimella (0.11, Hub v5.81) aina `syy` (puhallin.SYYT, esim.
+  `paalle_raja`, `akuutti_nousu`, `sauna_tauko`) ja `komennettu`, kun päätös on tehty. Hub luopuu
+  paikallisesta ohjauksesta, jos entiteetin raportti on yli 15 min vanha: puhallinrivi lähetetään
+  vähintään 5 minuutin välein (TILAT_PUHALLIN_VALI) ja heti integraation oman komennon jälkeen.
 - Lähetys: muuttunut tila noin minuutin välein, jokainen vähintään 10 minuutin välein, ja
   kerran heti aikataulun haun jälkeen. Kutsuraja kuten lukemissa.
 
@@ -35,6 +39,7 @@ from .const import (
     POLKU_TILAT,
     TILAT_ERA,
     TILAT_KAIKKI_VALI,
+    TILAT_PUHALLIN_VALI,
     TILAT_VALI,
 )
 from .coordinator import TunnusVirhe, VarttivahtiVirhe, kutsuja_minuutissa, laheta
@@ -123,6 +128,13 @@ class TilaRaportti:
         luettu = paalla(tila)
         aika = tila.last_changed if tila is not None else nyt
         rivi: dict[str, Any] = {"entiteetti": eid, "paalla": luettu, "aika": dt_util.as_utc(aika).isoformat()}
+        if e.get("puhallin"):
+            paatos = self._ohjaus.puhallin_viimeisin.get(eid)
+            if paatos and paatos.get("syy"):
+                rivi["syy"] = paatos["syy"]
+                # Komennettu vain, jos integraation oma viimeisin komento on laitteen nykyinen tila.
+                rivi["komennettu"] = bool(paatos.get("komennettu")) and luettu is not None and luettu == paatos.get("tavoite")
+            return rivi
         vid = vahdin_id(e)
         if vid is not None:
             rivi["vahti"] = vid
@@ -150,7 +162,7 @@ class TilaRaportti:
                 if (
                     edellinen[0] == ilman_aikaa
                     and (edellinen[1] == rivi["aika"] or rivi["paalla"] is None and edellinen[0]["paalla"] is None)
-                    and nyt - edellinen[2] < TILAT_KAIKKI_VALI
+                    and nyt - edellinen[2] < (TILAT_PUHALLIN_VALI if e.get("puhallin") else TILAT_KAIKKI_VALI)
                 ):
                     continue
             rivit.append(rivi)

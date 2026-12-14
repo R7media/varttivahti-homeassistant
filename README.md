@@ -98,6 +98,16 @@ Varttivahti laskee lattialämmityksen, valaistuksen ja releiden aikataulun palve
 - **Lataa diagnostiikka:** Asetukset → Laitteet ja palvelut → Varttivahti → ⋮ → Lataa diagnostiikka. Tiedostossa on aikataulu, laitteiden tila ja 100 viimeisintä ohjaustoimea; siltatunnus ja palvelimen osoite on peitetty. Tiedoston voi liittää tukipyyntöön.
 - Liitetyn anturin (esim. kylpyhuoneen kosteus) muutos lähetetään Varttivahtiin noin 3 sekunnissa.
 
+### Puhaltimen paikallinen ohjaus (0.11)
+
+- Kosteusohjattu puhallin (esim. kylpyhuone) ohjataan nyt **Home Assistantissa paikallisesti** kosteusanturin lukeman mukaan, ei aikataulun vaiheilla. Varttivahti lähettää aikataulun mukana puhaltimen säännön (rajat, perustaso, lukot ja saunatauot); integraatio päättää heti anturin muuttuessa ja varmistuksena minuutin välein. Jos Varttivahti ei pysty antamaan sääntöä (esim. anturi puuttuu), puhallinta ohjataan vaiheilla kuten ennen.
+- **Käynnistys**, kun kosteus on vähintään käynnistysrajan (`paalle_raja`) tai perustasosta laskettu raja (`kaynnistys_perustasosta`), tai kun kosteus nousee nopeasti (vähintään `nousu_rh` prosenttiyksikköä `nousu_ikkuna_min` minuutissa).
+- **Pysäytys**, kun kosteus on laskenut pysäytysrajaan (`pois_raja`) ja lyhin käyntiaika (`min_kaynti_min`) on täynnä. Pisimmän käyntiajan (`max_kaynti_min`) jälkeen puhallin pysäytetään ja pidetään tauko (`max_tauko_min`), jonka aikana vain käynnistysraja tai nopea nousu käynnistää sen.
+- **Etusija:** sovelluksen lukko voittaa kaiken; saunatauko pitää puhaltimen pois; saunan jälkeinen kuivatus pitää sen päällä, kunnes kosteus laskee tai aika loppuu; «ei sammuteta» estää sammutuksen; lämpöraja estää käynnistyksen kylmällä. Hiljainen anturi (ei lukemaa tai vanha lukema): pois tai ennallaan, ei koskaan päälle.
+- Komennot vain, kun ohjaus on päällä eikä kuiva-ajo ole käytössä; muuten lokiin «tekisi: …». Puhallinta ei ohjata vaiheilla, lepotilalla eikä varatilalla, ja sääntö jatkaa tallennettuna myös Varttivahdin katkon aikana.
+- **Tilaraportti:** puhaltimen rivillä aina päätöksen syy (esim. `paalle_raja`, `akuutti_nousu`, `sauna_tauko`) ja tieto, lähettikö integraatio itse viimeisimmän komennon. Rivi lähetetään heti komennon jälkeen ja vähintään 5 minuutin välein; jos raportti vanhenee (yli 15 min), Varttivahti palaa omaan ohjaukseensa.
+- Ohjaustoimet näkyvät Lokikirjassa (esim. «päälle (kosteus nousi nopeasti)») ja anturissa **Ohjaus** (`ohjaa: puhallin`, `haluttu`, `syy`, `lukema`). Diagnostiikka-anturin **Aikataulu** attribuutti `puhaltimia`.
+
 ## English
 
 Brings Varttivahti data into Home Assistant as sensors for your own automations: spot price, next cheap period, cheap now, water-heater raise recommendation and smart-charging status.
@@ -186,4 +196,14 @@ MIT
 - **Binary sensor “Connection to Varttivahti”** (diagnostic): on when Varttivahti has answered within 3 minutes; attributes show the last success, last error and whether the instant command channel is active.
 - **Download diagnostics:** Settings → Devices & services → Varttivahti → ⋮ → Download diagnostics (token and server address redacted).
 - Linked sensor changes (e.g. bathroom humidity) are sent within about 3 seconds.
+
+### Local fan control (0.11)
+
+- A humidity-controlled fan (e.g. bathroom) is now controlled **locally in Home Assistant** from the humidity sensor reading instead of schedule steps. Varttivahti sends the fan's rule with the schedule (limits, baseline, locks and sauna pauses); the integration decides immediately when the sensor changes and, as a safeguard, every minute. If Varttivahti cannot give a rule (e.g. no sensor), the fan is controlled by schedule steps as before.
+- **Start** when humidity is at least the on-limit (`paalle_raja`) or the baseline-derived limit (`kaynnistys_perustasosta`), or when humidity rises quickly (at least `nousu_rh` points within `nousu_ikkuna_min` minutes).
+- **Stop** when humidity has fallen to the off-limit (`pois_raja`) and the minimum run (`min_kaynti_min`) has passed. After the maximum run (`max_kaynti_min`) the fan is stopped for a pause (`max_tauko_min`) during which only the on-limit or a quick rise starts it.
+- **Priority:** a lock from the app wins; a sauna pause keeps the fan off; drying after the sauna keeps it on until humidity falls or time runs out; «do not switch off» prevents switching off; a temperature limit blocks starting in the cold. Silent sensor (no or stale reading): off or unchanged, never on.
+- Commands only when control is on and dry run is off; otherwise the log shows «tekisi: …» (would do). The fan is not controlled by steps, rest state or fallback mode, and the stored rule continues during Varttivahti outages.
+- **State report:** the fan's row always carries the decision reason (e.g. `paalle_raja`, `akuutti_nousu`, `sauna_tauko`) and whether the integration itself sent the latest command. It is sent right after a command and at least every 5 minutes; if the report goes stale (over 15 min), Varttivahti falls back to its own control.
+- Actions appear in the logbook and in the **Control** sensor (`ohjaa: puhallin`, `haluttu`, `syy`, `lukema`). Diagnostic sensor **Schedule** attribute `puhaltimia`.
 

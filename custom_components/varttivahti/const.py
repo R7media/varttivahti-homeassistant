@@ -78,4 +78,7 @@ VAHTI_TARKISTUS = timedelta(seconds=60)
 POLKU_TILAT = "/sahko/v1/ha/tilat"
 TILAT_VALI = timedelta(seconds=60)
 TILAT_KAIKKI_VALI = timedelta(minutes=10)
+# 0.11 (Hub v5.81): Hub luopuu puhaltimen paikallisesta ohjauksesta, jos raportti on yli 15 min
+# vanha. Puhallinrivi lähetetään siksi vähintään 5 min välein (marginaali kutsurajalle ja katkoille).
+TILAT_PUHALLIN_VALI = timedelta(minutes=5)
 TILAT_ERA = 200

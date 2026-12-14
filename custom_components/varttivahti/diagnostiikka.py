@@ -37,6 +37,20 @@ SYY_TEKSTI = {
     "kuiva_ajo": "kuiva-ajo, ei suoritettu",
     "vahti": "vahti",
     "puhallin": "puhallin",
+    # 0.11: puhaltimen paikallinen kosteusohjaus (Hub v5.81)
+    "paalle_raja": "kosteus ylitti käynnistysrajan",
+    "perustaso": "kosteus nousi perustasosta",
+    "akuutti_nousu": "kosteus nousi nopeasti",
+    "jatko": "kosteus yhä koholla",
+    "min_kaynti": "vähimmäiskäyntiaika kesken",
+    "max_kaynti_tauko": "enimmäiskäyntiaika täynnä, tauko",
+    "pois_raja": "kosteus laski pysäytysrajaan",
+    "lampo_esto": "liian kylmä",
+    "lukko": "lukittu sovelluksesta",
+    "sauna_tauko": "saunatauko",
+    "kuivatus": "kuivatus saunan jälkeen",
+    "ei_sammuteta": "ei sammuteta",
+    "hiljaa": "anturi hiljaa",
 }
 
 
