@@ -393,6 +393,10 @@ def paikalliset_entiteetit(at: dict[str, Any] | None) -> set[str]:
     return vahti_entiteetit(at) | puhallin_entiteetit(at)
 
 
+# 0.11.1: pysäyttävä aikataulu ilman voimassa_asti-hetkeä on voimassa näin kauan (sen jälkeen varatila / uusi haku).
+PYSAYTYS_VOIMASSA = timedelta(minutes=15)
+
+
 def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     """Palvelimen aikataulu → normalisoitu muoto, tai None jos se ei kelpaa.
 
@@ -404,8 +408,15 @@ def tarkista_aikataulu(data: Any) -> dict[str, Any] | None:
     if not isinstance(data, dict) or data.get("versio") != AIKATAULU_VERSIO:
         return None
     asti = _aika(data.get("voimassa_asti"))
+    # 0.11.1 (🔴 katselmointi 14.12.2026): hätäkatkaisin tai kuiva-ajo ilman voimassa_asti-hetkeä hylättiin «kelpaamattomana»,
+    # jolloin integraatio jatkoi VANHALLA aikataululla (komennot sallittu) ja vahdit ja puhaltimet ohjasivat edelleen.
+    # Pysäyttävä aikataulu otetaan aina käyttöön: voimassa lyhyen ajan (haetaan pian uudelleen), komennot pois.
+    # Vain nimenomainen pysäytys (komennot false tai kuiva_ajo true) ja puuttuva/null voimassa_asti; rikkinäistä aikaa ei arvata.
+    pysayttava = data.get("komennot") is False or data.get("kuiva_ajo") is True
     if asti is None:
-        return None
+        if not pysayttava or data.get("voimassa_asti") is not None:
+            return None
+        asti = dt_util.utcnow() + PYSAYTYS_VOIMASSA
     optimi = data.get("optimi") is True
     # Hub v5.70/v5.71: ilman Optimia lisäpaketit avaavat omat roolinsa (puhallin, vahti; tukirooli anturi).
     pr = data.get("paketti_roolit")
