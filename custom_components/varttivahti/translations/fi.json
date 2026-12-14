@@ -31,13 +31,14 @@
     "step": {
       "init": {
         "title": "Asetukset",
-        "description": "Varaaja: Varttivahti voi kytkeä sen pois Poissa-tilan ajaksi ja lämmittää sen (vähintään 60 °C) ennen paluutasi, minkä jälkeen oma asetuksesi palautetaan. Näin tapahtuu vain, kun olet kytkenyt Varttivahti-sovelluksessa päälle «Varaaja seuraa Koti/Poissa-tilaa». Ilman valintaa komentoja ei suoriteta. Jaettavat entiteetit: valinta tallennetaan, mutta mitään ei lähetetä.",
+        "description": "Varaaja: Varttivahti voi kytkeä sen pois Poissa-tilan ajaksi ja lämmittää sen (vähintään 60 °C) ennen paluutasi, minkä jälkeen oma asetuksesi palautetaan. Näin tapahtuu vain, kun olet kytkenyt Varttivahti-sovelluksessa päälle «Varaaja seuraa Koti/Poissa-tilaa». Ilman valintaa komentoja ei suoriteta. Jaettavat entiteetit: jos valitset entiteettejä, Varttivahtiin ilmoitetaan vain ne. Ilman valintaa ilmoitetaan kaikki ohjattavat laitteet (valot, kytkimet, termostaatit) ja lämpö-, kosteus- ja läsnäoloanturit.",
         "data": {
           "varaaja": "Varaaja (water_heater-entiteetti, esim. Midea)",
           "entiteetit": "Jaettavat entiteetit"
         },
         "data_description": {
-          "varaaja": "Tyhjennä kenttä, niin ohjaus loppuu. Varaajan tila (päällä/pois, tavoite ja veden lämpö) lähetetään Varttivahtiin kerran minuutissa, kun entiteetti on valittu."
+          "varaaja": "Tyhjennä kenttä, niin ohjaus loppuu. Varaajan tila (päällä/pois, tavoite ja veden lämpö) lähetetään Varttivahtiin kerran minuutissa, kun entiteetti on valittu.",
+          "entiteetit": "Valitse vain ne laitteet ja anturit, jotka haluat näkyvän Varttivahdissa. Tyhjä = kaikki ohjattavat ja tunnistetut anturit."
         }
       }
     }

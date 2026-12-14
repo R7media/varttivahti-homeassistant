@@ -66,6 +66,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ENTITEETIT,
     AIKATAULU_HAKUVALI,
     AIKATAULU_VERSIO,
     DOMAIN,
@@ -392,6 +393,9 @@ def paikalliset_entiteetit(at: dict[str, Any] | None) -> set[str]:
     """Vahdit ja paikalliset puhaltimet: näitä ei ohjata vaiheilla, lepotilalla eikä varatilalla."""
     return vahti_entiteetit(at) | puhallin_entiteetit(at)
 
+
+# 0.11.2: yhden laitekutsun aikaraja vaiheiden suorituksessa (s).
+KUTSU_AIKARAJA_S = 20.0
 
 # 0.11.1: pysäyttävä aikataulu ilman voimassa_asti-hetkeä on voimassa näin kauan (sen jälkeen varatila / uusi haku).
 PYSAYTYS_VOIMASSA = timedelta(minutes=15)
@@ -1014,7 +1018,9 @@ class PaikallinenOhjaus:
             self._tila[eid] = {"vaihe": v["id"], "avain": vaiheen_avain(v), "ohitettu": False, "odotettu": odotettu, "aika": nyt.isoformat()}
             ok = True
             try:
-                await self._ohjaa(eid, v["toimi"], tavoite)
+                # 0.11.2 (katselmointi d): yksi jumiutunut laite (esim. Zigbee offline, palvelu ei vastaa) ei saa pitää
+                # lukkoa eikä estää muiden vaiheiden ajoa: aikaraja → ok false ja seuraava laite.
+                await asyncio.wait_for(self._ohjaa(eid, v["toimi"], tavoite), KUTSU_AIKARAJA_S)
                 _LOGGER.info(
                     "%s: %s → %s%s (syy %s)%s",
                     _nimi(v).capitalize(), eid, v["toimi"], _arvo_teksti(v, tavoite), v.get("syy"),
@@ -1629,7 +1635,13 @@ class PaikallinenOhjaus:
         alueet = ar.async_get(self.hass)
         ohjattavat: list[dict[str, Any]] = []
         anturit: list[dict[str, Any]] = []
+        # 0.11.2 (🔴 katselmointi 14.12.2026, yksityisyys): «Jaettavat entiteetit» -valinta ei vaikuttanut mihinkään, joten
+        # kaikki ohjattavat ja anturit lähtivät Varttivahtiin. Kun valinta on tehty, ilmoitetaan vain valitut.
+        # Tyhjä valinta = aiempi käytös (kaikki ohjattavat ja tunnistetut anturit), jotta nykyiset liitokset eivät katkea.
+        valitut = {e for e in ((getattr(self._entry, "options", None) or {}).get(CONF_ENTITEETIT) or []) if isinstance(e, str)}
         for tila in sorted(self.hass.states.async_all(OHJATTAVAT + ANTURIT), key=lambda s: s.entity_id):
+            if valitut and tila.entity_id not in valitut:
+                continue
             merkinta = entiteetit.async_get(tila.entity_id)
             anturi = tila.domain in ANTURIT
             if anturi and not on_anturi(tila, merkinta):
